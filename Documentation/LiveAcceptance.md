@@ -1,6 +1,6 @@
 # Controlled live acceptance
 
-This plan prepares a live acceptance run; it does not authorize one. Keep a backup of irreplaceable card contents. Stages C–E require explicit user authorization at the time they are run. Use Adobe Lightroom CC/Desktop, never Lightroom Classic, for metadata verification.
+This plan prepares a live acceptance run; it does not authorize one. Keep a backup of irreplaceable card contents. Stages C–E require explicit user authorization at the time they are run. Use only the Local source in Adobe Lightroom CC/Desktop, never Lightroom Classic or Copy to Cloud, for metadata verification.
 
 ## Evidence conventions
 
@@ -131,3 +131,19 @@ Expected: only the exact source volume is acted on; success/failure is persisted
 Rollback/recovery: on failure, use Finish Without Ejecting and remove the card later through Finder, or Retry only after confirming exact identity. Never discard completed staged work because ejection failed.
 
 Evidence: ejecting identity screen, completion/eject result, persisted eject-attempt history, and confirmation that no unrelated volume changed.
+
+## Post-Stage-E — separately authorized two-card safety scenario
+
+This scenario is not part of Stage E and requires its own explicit authorization. Keep Lightroom closed and use Local-only workflow terminology; no Lightroom or cloud operation is involved.
+
+1. Record the stable volume ID and mount path for each of two approved Nikon cards, then connect both.
+2. Confirm the app presents Multiple Nikon Cards and lists both cards by name, stable volume ID, and mount path. Identically named cards must remain visibly distinct.
+3. Confirm no card is scanned, no plan or destination is created, and Copy, Copy Again, and Eject Card are all unavailable. Also verify that introducing a second card during plan construction or immediately before an authorized Copy/Eject returns to this fail-closed state without creating a destination, session, or eject attempt.
+4. Remove one card physically. Confirm the next refresh scans only the remaining exact volume and produces only that card's normal read-only preview.
+5. Stop before any copy or eject. If an explicit-eject check is separately authorized, reconfirm the remaining card's exact ID and normalized mount path immediately before the action and verify that only that volume changes while every unrelated volume remains mounted and unchanged.
+
+Expected: ambiguity always fails closed. Removing one card resolves the ambiguity without allowing the removed or another same-named volume to substitute. Any separately authorized explicit eject remains exact-identity-bound.
+
+Rollback/recovery: before an eject action, quit the app and remove cards manually through Finder if the displayed identities are unclear. On any mismatch, unexpected plan, or unexpected control, stop without copying or ejecting and preserve the evidence.
+
+Evidence: screenshots of both-card identity rows and absent actions, mounted-volume identity records before and after removing one card, the single remaining card's preview, and—only when separately authorized—proof that an exact eject left unrelated volumes unchanged.

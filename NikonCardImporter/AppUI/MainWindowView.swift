@@ -151,6 +151,8 @@ struct MainWindowView: View {
                         systemImage: "externaldrive.badge.plus",
                         description: Text("Insert a mounted Nikon volume containing a DCIM folder.")
                     )
+                case let .multipleNikonVolumes(volumes):
+                    multipleNikonVolumesView(volumes)
                 case let .scanning(volume):
                     progressView(title: "Scanning \(volume.name)", detail: "Reading file identity and Nikon metadata")
                 case let .preview(plan):
@@ -372,6 +374,38 @@ struct MainWindowView: View {
                 .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
             }
             .padding(24)
+        }
+    }
+
+    private func multipleNikonVolumesView(_ volumes: [MountedVolume]) -> some View {
+        let presentation = MultipleNikonVolumesPresentation(volumes: volumes)
+        return ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Label(presentation.title, systemImage: "externaldrive.badge.exclamationmark")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.orange)
+                Text(presentation.instruction)
+                    .foregroundStyle(.secondary)
+                ForEach(presentation.rows) { row in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(row.name).font(.headline)
+                        Text("Volume ID: \(row.volumeID)")
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                        Text("Mount path: \(row.mountPath)")
+                            .font(.caption.monospaced())
+                            .textSelection(.enabled)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(.background.secondary, in: RoundedRectangle(cornerRadius: 10))
+                }
+                Label("No card has been scanned and no import or eject action is available.", systemImage: "lock.fill")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(32)
+            .frame(maxWidth: 760, alignment: .leading)
         }
     }
 
@@ -651,6 +685,34 @@ struct MainWindowView: View {
                 }
             }.padding().navigationTitle("Import History").toolbar { Button("Done") { model.closeHistory() } }
         }.frame(minWidth: 900, minHeight: 600)
+    }
+}
+
+struct MultipleNikonVolumesPresentation: Equatable {
+    struct Row: Identifiable, Equatable {
+        let id: String
+        let name: String
+        let volumeID: String
+        let mountPath: String
+    }
+
+    let title = "Multiple Nikon cards detected"
+    let instruction = "Remove all but one Nikon card. Nikon Card Importer will not choose a source while more than one is mounted."
+    let rows: [Row]
+    let allowsCopy = false
+    let allowsCopyAgain = false
+    let allowsEject = false
+
+    init(volumes: [MountedVolume]) {
+        rows = volumes.sorted { lhs, rhs in
+            let name = lhs.name.localizedStandardCompare(rhs.name)
+            if name != .orderedSame { return name == .orderedAscending }
+            let id = lhs.id.localizedStandardCompare(rhs.id)
+            if id != .orderedSame { return id == .orderedAscending }
+            return lhs.mountURL.path.localizedStandardCompare(rhs.mountURL.path) == .orderedAscending
+        }.map {
+            Row(id: "\($0.id)|\($0.mountURL.path)", name: $0.name, volumeID: $0.id, mountPath: $0.mountURL.path)
+        }
     }
 }
 

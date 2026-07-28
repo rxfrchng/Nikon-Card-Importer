@@ -7,6 +7,7 @@ final class ImportDashboardModel {
     enum State: Hashable {
         case preparingHistory
         case waitingForCard
+        case multipleNikonVolumes([MountedVolume])
         case scanning(MountedVolume)
         case preview(ImportPlan)
         case preparing(ImportPlan)
@@ -54,6 +55,7 @@ final class ImportDashboardModel {
     private var currentVolume: MountedVolume?
 
     var ejectionCapabilityPolicy: EjectionCapabilityPolicy { ejectionCapability }
+    var actionableVolume: MountedVolume? { currentVolume }
 
     init(
         monitor: CardMonitor,
@@ -206,6 +208,9 @@ final class ImportDashboardModel {
 
     func startCopy() async {
         guard case let .preview(plan) = state, !plan.copyItems.isEmpty, hasSufficientSpace, let copyEngine else { return }
+        guard await revalidateExactSingleSource(plan.scan.volume),
+              case let .preview(currentPlan) = state,
+              currentPlan == plan else { return }
         let total = plan.copyItems.reduce(Int64(0)) { $0 + $1.file.byteCount }
         state = .preparing(plan)
         state = .copying(CopyProgress(currentFile: "Preparing", currentFileBytes: 0, currentFileTotalBytes: 0, completedFiles: 0, skippedFiles: plan.previouslyImportedCount, failedFiles: 0, copiedBytes: 0, totalBytes: total))
@@ -255,6 +260,9 @@ final class ImportDashboardModel {
         guard ejectionCapability.permitsExplicitEjection,
               case let .preview(plan) = state,
               plan.copyItems.isEmpty else { return }
+        guard await revalidateExactSingleSource(plan.scan.volume),
+              case let .preview(currentPlan) = state,
+              currentPlan == plan else { return }
         let pending = EjectAttemptRecord(id: UUID().uuidString, sessionID: nil, sourceVolumeID: plan.scan.volume.id, sourceVolumeName: plan.scan.volume.name, mountURL: plan.scan.volume.mountURL, deviceEvidence: nil, mode: .explicit, attemptedAt: Date(), unmountResult: .notAttempted, ejectResult: .notAttempted, errorCode: nil, errorMessage: nil)
         let summary = ImportCompletionSummary(session: nil, sourceVolume: plan.scan.volume, destinationURL: nil, copiedCount: 0, skippedCount: plan.previouslyImportedCount, failedCount: plan.needsAttentionCount, metadataComplete: true, ejectAttempt: pending)
         await performEject(summary: summary, mode: .explicit)
@@ -335,22 +343,89 @@ final class ImportDashboardModel {
         default: break
         }
         do {
-            let volumes = try await monitor.detectMountedNikonVolumes()
-            guard let volume = volumes.first else {
-                currentVolume = nil
-                state = .waitingForCard
-                return
-            }
-            guard volume.id != currentVolume?.id else { return }
+            guard let volume = applyDetectedVolumeSet(try await detectedVolumeSet()) else { return }
+            guard currentVolume.map({ !Self.sourceIdentityMatches($0, volume) }) ?? true else { return }
 
             currentVolume = volume
             state = .scanning(volume)
             let scan = try await scanner.scan(volume)
             let plan = try await planner.makePlan(from: scan)
+            guard await revalidateExactSingleSource(scan.volume) else { return }
             state = .preview(plan)
             await updateCapacity(for: plan)
         } catch {
+            currentVolume = nil
+            hasSufficientSpace = false
             state = .failed(error.localizedDescription)
+        }
+    }
+
+    private enum DetectedVolumeSet {
+        case none
+        case single(MountedVolume)
+        case multiple([MountedVolume])
+    }
+
+    private func detectedVolumeSet() async throws -> DetectedVolumeSet {
+        let volumes = Self.orderedVolumes(try await monitor.detectMountedNikonVolumes())
+        switch volumes.count {
+        case 0: return .none
+        case 1: return .single(volumes[0])
+        default: return .multiple(volumes)
+        }
+    }
+
+    private func applyDetectedVolumeSet(_ detected: DetectedVolumeSet) -> MountedVolume? {
+        switch detected {
+        case .none:
+            currentVolume = nil
+            hasSufficientSpace = false
+            state = .waitingForCard
+            return nil
+        case let .multiple(volumes):
+            currentVolume = nil
+            hasSufficientSpace = false
+            state = .multipleNikonVolumes(volumes)
+            return nil
+        case let .single(volume):
+            return volume
+        }
+    }
+
+    private func revalidateExactSingleSource(_ expected: MountedVolume) async -> Bool {
+        do {
+            guard let detected = applyDetectedVolumeSet(try await detectedVolumeSet()) else { return false }
+            guard Self.sourceIdentityMatches(detected, expected) else {
+                currentVolume = nil
+                hasSufficientSpace = false
+                state = .failed("The mounted Nikon card changed before the requested action. Review a new card plan before continuing.")
+                return false
+            }
+            currentVolume = detected
+            return true
+        } catch {
+            currentVolume = nil
+            hasSufficientSpace = false
+            state = .failed("Nikon card identity could not be revalidated: \(error.localizedDescription)")
+            return false
+        }
+    }
+
+    nonisolated static func sourceIdentityMatches(_ lhs: MountedVolume, _ rhs: MountedVolume) -> Bool {
+        lhs.id == rhs.id && normalizedMountPath(lhs.mountURL) == normalizedMountPath(rhs.mountURL)
+    }
+
+    nonisolated private static func normalizedMountPath(_ url: URL) -> String {
+        url.standardizedFileURL.path
+    }
+
+    private static func orderedVolumes(_ volumes: [MountedVolume]) -> [MountedVolume] {
+        volumes.sorted { lhs, rhs in
+            let name = lhs.name.localizedStandardCompare(rhs.name)
+            if name != .orderedSame { return name == .orderedAscending }
+            let id = lhs.id.localizedStandardCompare(rhs.id)
+            if id != .orderedSame { return id == .orderedAscending }
+            return lhs.mountURL.path.localizedStandardCompare(rhs.mountURL.path) == .orderedAscending
         }
     }
 
