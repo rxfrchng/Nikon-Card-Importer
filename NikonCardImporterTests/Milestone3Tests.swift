@@ -136,6 +136,8 @@ struct LightroomXMPWriterTests {
         #expect(text.contains("crs:HasSettings=\"False\"") || text.contains("crs:HasSettings='False'"))
         #expect(text.contains("crs:HasCrop=\"False\"") || text.contains("crs:HasCrop='False'"))
         #expect(text.contains("photoshop:SidecarForExtension=\"NEF\"") || text.contains("photoshop:SidecarForExtension='NEF'"))
+        #expect(text.contains("Purple"))
+        #expect(!text.contains("LabelColor"))
     }
 
     @Test
@@ -171,7 +173,7 @@ struct LightroomXMPWriterTests {
     }
 
     @Test
-    func existingExifToolMultiDescriptionPacketPreservesSemanticMetadata() async throws {
+    func existingExifToolMultiDescriptionPacketPreservesSemanticMetadataAndRemovesConflictingLabelColor() async throws {
         let root = try m3Temp(); defer { try? FileManager.default.removeItem(at: root) }
         let nef = root.appendingPathComponent("multi.NEF")
         try Data("nef".utf8).write(to: nef)
@@ -232,8 +234,7 @@ struct LightroomXMPWriterTests {
         let owners = try exactNodes("SidecarForExtension", namespace: "http://ns.adobe.com/photoshop/1.0/")
         #expect(labels.count == 1)
         #expect(labels.first?.stringValue == "Purple")
-        #expect(labelColors.count == 1)
-        #expect(labelColors.first?.stringValue == "purple")
+        #expect(labelColors.isEmpty)
         #expect(owners.count == 1)
         #expect(owners.first?.stringValue == "NEF")
     }

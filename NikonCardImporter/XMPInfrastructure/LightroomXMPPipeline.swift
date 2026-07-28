@@ -164,7 +164,7 @@ actor LightroomXMPWriter {
         if failures.shouldFail(at: .validation) { throw MetadataPipelineError(stage: .validation, message: "Injected validation failure.") }
         guard try value(validated, localName: "SidecarForExtension", namespace: Self.photoshop) == "NEF",
               try value(validated, localName: "Label", namespace: Self.xmp) == "Purple",
-              try value(validated, localName: "LabelColor", namespace: Self.photoshop) == "purple",
+              try value(validated, localName: "LabelColor", namespace: Self.photoshop) == nil,
               crdPreserved, editsPreserved else {
             throw MetadataPipelineError(stage: .validation, message: "Managed values or preservation checks failed.")
         }
@@ -210,7 +210,12 @@ actor LightroomXMPWriter {
     private func merge(_ document: XMLDocument, isNew: Bool, hlg: Bool, flash: NikonFlashFormatter.Output?) throws {
         let description = try ensureDescription(document)
         for (prefix, uri) in Self.namespaces { if description.namespaces?.contains(where: { $0.name == prefix }) != true { description.addNamespace(XMLNode.namespace(withName: prefix, stringValue: uri) as! XMLNode) } }
-        var fields = [("xmp:Label", "Purple"), ("photoshop:LabelColor", "purple"), ("photoshop:SidecarForExtension", "NEF")]
+        // FastRawViewer and other XMP clients update xmp:Label. Keeping a
+        // second color value in photoshop:LabelColor can leave Lightroom with
+        // conflicting labels, so remove that legacy field and keep one source
+        // of truth.
+        try remove(document, localName: "LabelColor", namespace: Self.photoshop)
+        var fields = [("xmp:Label", "Purple"), ("photoshop:SidecarForExtension", "NEF")]
         if isNew {
             fields += [("crs:HasSettings", hlg ? "True" : "False"), ("crs:HasCrop", "False"), ("crs:AlreadyApplied", "False")]
             if hlg { fields += [("aux:IsMergedHDR", "True"), ("crs:HDREditMode", "1"), ("crs:Version", "18.4"), ("crs:CompatibleVersion", "285212672"), ("crs:ProcessVersion", "15.4")] }
@@ -234,8 +239,14 @@ actor LightroomXMPWriter {
         guard let prefix = components.first, components.count == 2, let namespace = Self.namespaces[prefix] else {
             throw MetadataPipelineError(stage: .merge, message: "Unknown managed XMP namespace for \(qualifiedName).")
         }
-        for node in try document.nodes(forXPath: "//@*[local-name()='\(local)'] | //*[local-name()='\(local)']") where node.uri == namespace { node.detach() }
+        try remove(document, localName: local, namespace: namespace)
         description.addAttribute(XMLNode.attribute(withName: qualifiedName, stringValue: value) as! XMLNode)
+    }
+
+    private func remove(_ document: XMLDocument, localName: String, namespace: String) throws {
+        for node in try document.nodes(forXPath: "//@*[local-name()='\(localName)'] | //*[local-name()='\(localName)']") where node.uri == namespace {
+            node.detach()
+        }
     }
 
     private func value(_ document: XMLDocument, localName: String, namespace: String) throws -> String? {
@@ -318,7 +329,7 @@ struct ReconciledNEFValidator: Sendable {
             try document.nodes(forXPath: "//@*[local-name()='\(local)'] | //*[local-name()='\(local)']").first(where: { $0.uri == namespace })?.stringValue
         }
         guard try value("Label", namespace: "http://ns.adobe.com/xap/1.0/") == "Purple",
-              try value("LabelColor", namespace: "http://ns.adobe.com/photoshop/1.0/")?.lowercased() == "purple",
+              try value("LabelColor", namespace: "http://ns.adobe.com/photoshop/1.0/") == nil,
               try value("SidecarForExtension", namespace: "http://ns.adobe.com/photoshop/1.0/") == "NEF" else {
             throw MetadataPipelineError(stage: .validation, message: "NEF sidecar is not metadata-complete.")
         }

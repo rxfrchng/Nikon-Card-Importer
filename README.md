@@ -14,7 +14,7 @@ Milestones 1–4 provide:
 - import planning against persistent SQLite history, including checksum-confirmed fallback identity and audited Copy Again;
 - resumable `.partial` copies, SHA-256 verification, atomic original commits, pause/cancel, and recovery;
 - packet-preserving NEF sidecar selection and atomic XMP writes for Lightroom CC/Desktop;
-- Purple labels, structured IPTC accessibility language alternatives, Nikon BT.2100 HLG activation, and compact Nikon flash descriptions;
+- interoperable `xmp:Label=Purple` labels without a conflicting `photoshop:LabelColor`, structured IPTC accessibility language alternatives, Nikon BT.2100 HLG activation, and compact Nikon flash descriptions;
 - metadata-only recovery from the verified destination NEF without rereading the card;
 - transactional finalization, exact-volume Disk Arbitration unmount/eject, persisted eject attempts, retry, and Finish Without Ejecting;
 - searchable/filterable import history, safe history forgetting, and idempotent TEMP reconciliation.
