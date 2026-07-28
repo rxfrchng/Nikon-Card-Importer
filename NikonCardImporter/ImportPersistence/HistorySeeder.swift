@@ -35,7 +35,8 @@ actor HistorySeeder {
         var issues: [ReconciliationIssue] = []
         for file in files {
             guard let item = metadata[file.standardizedFileURL] else { issues.append(issue(file, "Metadata could not be read.")); continue }
-            if file.pathExtension.caseInsensitiveCompare("NEF") == .orderedSame {
+            let workflowFileType = ScannedFile.workflowFileType(forSourceURL: file)
+            if ScannedFile.requiresNEFMetadata(forSourceURL: file) {
                 do {
                     guard let xmpWriter else {
                         throw MetadataPipelineError(stage: .persistence, message: "The safe NEF sidecar writer is unavailable.")
@@ -50,7 +51,7 @@ actor HistorySeeder {
             if let serial = item.cameraSerialNumber?.trimmingCharacters(in: .whitespacesAndNewlines),
                !serial.isEmpty,
                let shutter = item.shutterCount {
-                primary = PrimaryCaptureIdentity(cameraSerialNumber: serial, shutterCount: shutter, fileType: item.fileType.uppercased())
+                primary = PrimaryCaptureIdentity(cameraSerialNumber: serial, shutterCount: shutter, fileType: workflowFileType)
             } else {
                 primary = nil
             }
@@ -59,7 +60,7 @@ actor HistorySeeder {
                 FallbackCaptureKey(
                     captureTimestamp: $0,
                     captureSubseconds: item.captureSubseconds ?? "",
-                    fileType: item.fileType.uppercased(),
+                    fileType: workflowFileType,
                     byteCount: byteCount
                 )
             }

@@ -333,9 +333,9 @@ actor NEFMetadataPipeline {
 
     func process(sessionID: String, progress: @escaping @Sendable (MetadataProgress) async -> Void) async throws -> MetadataRunResult {
         guard let session = try await persistence.loadSession(id: sessionID) else { throw MetadataPipelineError(stage: .persistence, message: "Session not found.") }
-        let attempts = session.attempts.filter {
-            $0.item.file.fileType.caseInsensitiveCompare("NEF") == .orderedSame &&
-                ($0.status == .copyVerified || $0.status == .metadataProcessing || $0.status == .metadataRecoverable)
+        let requiredAttempts = session.requiredNEFMetadataAttempts
+        guard !requiredAttempts.isEmpty else {
+            throw MetadataPipelineError(stage: .persistence, message: "The session contains no source-extension NEFs requiring metadata.")
         }
         try await persistence.transitionSession(id: session.id, status: .processingMetadata)
         let versions: MetadataToolVersions
@@ -344,15 +344,45 @@ actor NEFMetadataPipeline {
         } else {
             versions = MetadataToolVersions(exifTool: nil, configuration: nil)
         }
+        var alreadyCompleted = 0
+        var attempts: [CopyAttemptRecord] = []
+        for attempt in requiredAttempts {
+            switch attempt.status {
+            case .copyVerified, .metadataPending, .metadataProcessing, .metadataRecoverable:
+                attempts.append(attempt)
+            case .complete:
+                if try await persistence.loadMetadataOutcome(attemptID: attempt.id)?.status == .complete {
+                    alreadyCompleted += 1
+                } else {
+                    return try await makeRecoverable(
+                        session: session,
+                        attempt: attempt,
+                        versions: versions,
+                        message: "A required source-extension NEF is marked complete without a complete metadata outcome."
+                    )
+                }
+            default:
+                return try await makeRecoverable(
+                    session: session,
+                    attempt: attempt,
+                    versions: versions,
+                    message: "A required source-extension NEF is not in a processable metadata state (\(attempt.status.rawValue))."
+                )
+            }
+        }
         let metadataByURL: [URL: NikonMetadata]
-        do {
-            metadataByURL = try await reader.readMetadata(for: attempts.map(\.destinationURL))
-        } catch {
-            guard let attempt = attempts.first else { throw error }
-            try await persistence.beginMetadata(attemptID: attempt.id)
-            let outcome = MetadataOutcome(id: UUID().uuidString, attemptID: attempt.id, status: .recoverable, sidecarURL: nil, sidecarForExtension: nil, baseline: nil, embeddedXMPFound: false, cameraDefaultsPreserved: false, existingEditsPreserved: false, hlgDetected: false, hlgEvidence: nil, flashMetadataWritten: false, validationSummary: "No sidecar commit was made", exifToolVersion: versions.exifTool, configVersion: versions.configuration, failureStage: .extraction, lastError: "Destination NEF metadata read failed: \(error.localizedDescription)")
-            try await persistence.failMetadata(outcome)
-            return .recoverable(try await persistence.loadSession(id: session.id) ?? session, outcome)
+        if attempts.isEmpty {
+            metadataByURL = [:]
+        } else {
+            do {
+                metadataByURL = try await reader.readMetadata(for: attempts.map(\.destinationURL))
+            } catch {
+                guard let attempt = attempts.first else { throw error }
+                try await persistence.beginMetadata(attemptID: attempt.id)
+                let outcome = MetadataOutcome(id: UUID().uuidString, attemptID: attempt.id, status: .recoverable, sidecarURL: nil, sidecarForExtension: nil, baseline: nil, embeddedXMPFound: false, cameraDefaultsPreserved: false, existingEditsPreserved: false, hlgDetected: false, hlgEvidence: nil, flashMetadataWritten: false, validationSummary: "No sidecar commit was made", exifToolVersion: versions.exifTool, configVersion: versions.configuration, failureStage: .extraction, lastError: "Destination NEF metadata read failed: \(error.localizedDescription)")
+                try await persistence.failMetadata(outcome)
+                return .recoverable(try await persistence.loadSession(id: session.id) ?? session, outcome)
+            }
         }
         for (index, attempt) in attempts.enumerated() {
             var attemptedMetadata: NikonMetadata?
@@ -365,7 +395,7 @@ actor NEFMetadataPipeline {
                 let result = try await writer.process(nefURL: attempt.destinationURL, metadata: metadata)
                 let outcome = MetadataOutcome(id: UUID().uuidString, attemptID: attempt.id, status: .complete, sidecarURL: result.sidecarURL, sidecarForExtension: "NEF", baseline: result.baseline, embeddedXMPFound: result.embeddedXMPFound, cameraDefaultsPreserved: result.cameraDefaultsPreserved, existingEditsPreserved: result.existingEditsPreserved, hlgDetected: result.hlgDetected, hlgEvidence: result.hlgEvidence, flashMetadataWritten: result.flashMetadataWritten, validationSummary: "Ownership and preservation validated", exifToolVersion: versions.exifTool, configVersion: versions.configuration, failureStage: nil, lastError: nil)
                 try await persistence.completeMetadata(outcome, checksum: attempt.finalSHA256 ?? "")
-                await progress(MetadataProgress(currentFile: attempt.item.file.dcimRelativePath, completedFiles: index + 1, totalFiles: attempts.count))
+                await progress(MetadataProgress(currentFile: attempt.item.file.dcimRelativePath, completedFiles: alreadyCompleted + index + 1, totalFiles: requiredAttempts.count))
             } catch {
                 let pipelineError = error as? MetadataPipelineError
                 let isHLG = attemptedMetadata?.colorSpace?.caseInsensitiveCompare("BT.2100") == .orderedSame
@@ -380,8 +410,47 @@ actor NEFMetadataPipeline {
         guard refreshed.attempts.allSatisfy({ $0.status == .complete }) else {
             throw MetadataPipelineError(stage: .persistence, message: "The session still contains incomplete attempts.")
         }
+        for attempt in refreshed.requiredNEFMetadataAttempts {
+            guard try await persistence.loadMetadataOutcome(attemptID: attempt.id)?.status == .complete else {
+                return try await makeRecoverable(
+                    session: refreshed,
+                    attempt: attempt,
+                    versions: versions,
+                    message: "A required source-extension NEF has no complete metadata outcome."
+                )
+            }
+        }
         try await persistence.transitionSession(id: session.id, status: .completed)
         return .completed(try await persistence.loadSession(id: session.id) ?? session)
+    }
+
+    private func makeRecoverable(
+        session: CopySessionRecord,
+        attempt: CopyAttemptRecord,
+        versions: MetadataToolVersions,
+        message: String
+    ) async throws -> MetadataRunResult {
+        let outcome = MetadataOutcome(
+            id: UUID().uuidString,
+            attemptID: attempt.id,
+            status: .recoverable,
+            sidecarURL: nil,
+            sidecarForExtension: "NEF",
+            baseline: nil,
+            embeddedXMPFound: false,
+            cameraDefaultsPreserved: false,
+            existingEditsPreserved: false,
+            hlgDetected: false,
+            hlgEvidence: nil,
+            flashMetadataWritten: false,
+            validationSummary: "No sidecar commit was accepted",
+            exifToolVersion: versions.exifTool,
+            configVersion: versions.configuration,
+            failureStage: .persistence,
+            lastError: message
+        )
+        try await persistence.failMetadata(outcome)
+        return .recoverable(try await persistence.loadSession(id: session.id) ?? session, outcome)
     }
 
     func recoverableSessions() async throws -> [CopySessionRecord] { try await persistence.loadMetadataRecoverableSessions() }

@@ -82,6 +82,8 @@ All writes use a same-directory temporary file, parse/read-back validation, and 
 
 The successful path is Review Plan → Preparing → Copying → Processing Metadata → Finalizing → Ejecting → Completed. SQLite finalization is authoritative. Automatic eject is permitted only when originals, required metadata, attempts, and session are complete and all card I/O leases are closed.
 
+Workflow media ownership follows the case-insensitive source filename extension. In particular, every `.NEF` source requires the NEF sidecar pipeline even when ExifTool descriptively reports `FileType=NRW` for Nikon High Efficiency data; that raw ExifTool value never changes identity, ownership, persistence, or completion requirements.
+
 `SafeEjector` validates persistent volume identity and mount URL, then uses asynchronous macOS Disk Arbitration to unmount the correct whole volume and eject it. It never shells out to `diskutil` or chooses a disk by display name. Its coordinated operation state guarantees one continuation completion, blocks late callbacks after timeout/cancellation, and records unmount/eject results. Eject failure never rolls back a completed import.
 
 Paused, cancelled, recoverable, verification-failed, metadata-incomplete, finalization-incomplete, and active-lease states suppress automatic ejection. Empty plans offer explicit exact-volume eject without a session/folder. Legacy rows without trustworthy mount evidence are never auto-ejected.

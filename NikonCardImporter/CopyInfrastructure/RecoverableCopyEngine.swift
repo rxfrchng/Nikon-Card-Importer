@@ -220,7 +220,7 @@ actor RecoverableCopyEngine {
             throw CopyInterruptionReason.checksumMismatch
         }
         do { try fileManager.moveItem(at: attempt.partialURL, to: attempt.destinationURL) } catch { throw CopyInterruptionReason.destinationCollision }
-        let needsMetadata = attempt.item.file.fileType.caseInsensitiveCompare("NEF") == .orderedSame
+        let needsMetadata = attempt.item.file.requiresNEFMetadata
         try await persistence.transitionAttempt(id: attempt.id, status: needsMetadata ? .copyVerified : .complete, checksum: sourceChecksum, error: nil)
         return copiedBytes
     }

@@ -65,7 +65,7 @@ struct ImportPlanner: Sendable {
             let identity = PrimaryCaptureIdentity(
                 cameraSerialNumber: serial,
                 shutterCount: shutterCount,
-                fileType: metadata.fileType.uppercased()
+                fileType: file.workflowFileType
             )
             let exists = try await history.containsCompleted(identity)
             return PlannedImportItem(
@@ -86,7 +86,7 @@ struct ImportPlanner: Sendable {
         let key = FallbackCaptureKey(
             captureTimestamp: timestamp,
             captureSubseconds: metadata.captureSubseconds?.nilIfBlank ?? "",
-            fileType: metadata.fileType.uppercased(),
+            fileType: file.workflowFileType,
             byteCount: file.byteCount
         )
         let candidates = try await history.completedCandidates(for: key)

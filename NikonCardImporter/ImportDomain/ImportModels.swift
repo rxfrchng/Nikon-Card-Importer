@@ -57,9 +57,24 @@ struct ScannedFile: Identifiable, Hashable, Sendable {
     let byteCount: Int64
     let metadata: NikonMetadata?
 
-    var fileType: String {
-        metadata?.fileType ?? sourceURL.pathExtension.uppercased()
+    /// The workflow/ownership type is determined by the source filename, never by
+    /// ExifTool's descriptive FileType value. Nikon High Efficiency files retain a
+    /// .NEF filename even though ExifTool describes their contents as NRW.
+    static func workflowFileType(forSourceURL url: URL) -> String {
+        url.pathExtension.uppercased()
     }
+
+    static func requiresNEFMetadata(forSourceURL url: URL) -> Bool {
+        workflowFileType(forSourceURL: url) == "NEF"
+    }
+
+    var workflowFileType: String { Self.workflowFileType(forSourceURL: sourceURL) }
+
+    /// Compatibility spelling for persistence and identity call sites. This is the
+    /// canonical workflow type, not `metadata.fileType`.
+    var fileType: String { workflowFileType }
+
+    var requiresNEFMetadata: Bool { Self.requiresNEFMetadata(forSourceURL: sourceURL) }
 }
 
 struct CardScan: Hashable, Sendable {
@@ -152,7 +167,7 @@ struct ImportPlan: Hashable, Sendable {
         guard !files.isEmpty else { return 0 }
         let originals = files.reduce(Int64(0)) { $0 + $1.byteCount }
         let workingOverhead = files.map(\.byteCount).max() ?? 0
-        let futureSidecars = Int64(files.count(where: { $0.fileType.caseInsensitiveCompare("NEF") == .orderedSame })) * 262_144
+        let futureSidecars = Int64(files.count(where: \.requiresNEFMetadata)) * 262_144
         let safetyReserve = max(Int64(67_108_864), (originals + workingOverhead + futureSidecars) / 20)
         return originals + workingOverhead + futureSidecars + safetyReserve
     }
@@ -263,6 +278,16 @@ struct CopySessionRecord: Identifiable, Hashable, Sendable {
     let finalizedAt: Date?
     let skippedFiles: Int
     let attempts: [CopyAttemptRecord]
+
+    var requiredNEFMetadataAttempts: [CopyAttemptRecord] {
+        attempts.filter { $0.item.file.requiresNEFMetadata }
+    }
+
+    var requiredNEFMetadataIsComplete: Bool {
+        let required = requiredNEFMetadataAttempts
+        if required.isEmpty { return true }
+        return required.allSatisfy { $0.status == .complete }
+    }
 }
 
 struct CopyProgress: Hashable, Sendable {

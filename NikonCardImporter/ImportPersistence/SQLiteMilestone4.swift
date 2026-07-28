@@ -24,7 +24,19 @@ extension SQLiteImportHistory: SessionFinalizing, EjectStatePersisting, HistoryM
         guard let database else { throw ImportHistoryError.open("Database is closed") }
         try Self.execute(database, sql: "BEGIN IMMEDIATE TRANSACTION;")
         do {
-            let incomplete = try prepare("SELECT COUNT(*) FROM import_attempts a WHERE a.session_id=? AND (a.status!='complete' OR (UPPER(a.file_type)='NEF' AND NOT EXISTS(SELECT 1 FROM metadata_outcomes m WHERE m.attempt_id=a.id AND m.status='complete')));")
+            let incomplete = try prepare("""
+                SELECT COUNT(*) FROM import_attempts a
+                WHERE a.session_id=? AND (
+                    a.status!='complete' OR (
+                        (LOWER(SUBSTR(a.relative_path, -4))='.nef'
+                         OR LOWER(SUBSTR(a.destination_path, -4))='.nef')
+                        AND NOT EXISTS(
+                            SELECT 1 FROM metadata_outcomes m
+                            WHERE m.attempt_id=a.id AND m.status='complete'
+                        )
+                    )
+                );
+                """)
             bind(id, to: 1, in: incomplete); guard sqlite3_step(incomplete) == SQLITE_ROW else { throw currentError() }
             let count = sqlite3_column_int(incomplete, 0); sqlite3_finalize(incomplete)
             guard count == 0 else { throw ImportHistoryError.statement("Session cannot finalize while attempts or NEF metadata remain incomplete") }

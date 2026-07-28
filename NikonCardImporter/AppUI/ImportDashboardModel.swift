@@ -370,8 +370,9 @@ final class ImportDashboardModel {
 
     private func processMetadata(_ session: CopySessionRecord) async {
         guard let metadataPipeline else { state = .failed("Metadata pipeline is unavailable."); return }
-        let total = session.attempts.count { $0.item.file.fileType.caseInsensitiveCompare("NEF") == .orderedSame && $0.status != .complete }
-        state = .processingMetadata(MetadataProgress(currentFile: "Preparing metadata", completedFiles: 0, totalFiles: total))
+        let required = session.requiredNEFMetadataAttempts
+        let completed = required.count(where: { $0.status == .complete })
+        state = .processingMetadata(MetadataProgress(currentFile: "Preparing metadata", completedFiles: completed, totalFiles: required.count))
         do {
             switch try await metadataPipeline.process(sessionID: session.id, progress: { [weak self] progress in
                 await MainActor.run { self?.state = .processingMetadata(progress) }
@@ -396,7 +397,7 @@ final class ImportDashboardModel {
                 return
             }
             let volume = MountedVolume(id: finalized.sourceVolumeID, name: finalized.sourceVolumeName, mountURL: finalized.sourceMountURL)
-            let summary = ImportCompletionSummary(session: finalized, sourceVolume: volume, destinationURL: finalized.destinationURL, copiedCount: finalized.attempts.count, skippedCount: finalized.skippedFiles, failedCount: finalized.attempts.count(where: { $0.status != .complete }), metadataComplete: finalized.attempts.filter { $0.item.file.fileType.uppercased() == "NEF" }.allSatisfy { $0.status == .complete }, ejectAttempt: pendingEjectAttempt(for: finalized))
+            let summary = ImportCompletionSummary(session: finalized, sourceVolume: volume, destinationURL: finalized.destinationURL, copiedCount: finalized.attempts.count, skippedCount: finalized.skippedFiles, failedCount: finalized.attempts.count(where: { $0.status != .complete }), metadataComplete: finalized.requiredNEFMetadataIsComplete, ejectAttempt: pendingEjectAttempt(for: finalized))
             await performEject(summary: summary, mode: .automatic)
         } catch { state = .failed("Finalization failed; the card was not ejected. \(error.localizedDescription)") }
     }
@@ -454,7 +455,7 @@ final class ImportDashboardModel {
     }
 
     private func completionSummary(session: CopySessionRecord, eject: EjectAttemptRecord) -> ImportCompletionSummary {
-        ImportCompletionSummary(session: session, sourceVolume: MountedVolume(id: session.sourceVolumeID, name: session.sourceVolumeName, mountURL: session.sourceMountURL), destinationURL: session.destinationURL, copiedCount: session.attempts.count, skippedCount: session.skippedFiles, failedCount: session.attempts.count(where: { $0.status != .complete }), metadataComplete: session.attempts.filter { $0.item.file.fileType.uppercased() == "NEF" }.allSatisfy { $0.status == .complete }, ejectAttempt: eject)
+        ImportCompletionSummary(session: session, sourceVolume: MountedVolume(id: session.sourceVolumeID, name: session.sourceVolumeName, mountURL: session.sourceMountURL), destinationURL: session.destinationURL, copiedCount: session.attempts.count, skippedCount: session.skippedFiles, failedCount: session.attempts.count(where: { $0.status != .complete }), metadataComplete: session.requiredNEFMetadataIsComplete, ejectAttempt: eject)
     }
 
     private func replacingEject(_ summary: ImportCompletionSummary, _ eject: EjectAttemptRecord) -> ImportCompletionSummary {

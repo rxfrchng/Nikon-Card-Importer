@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import Testing
 @testable import NikonCardImporter
 
@@ -126,6 +127,218 @@ struct ImportPlannerTests {
         #expect(plan.previouslyImportedCount == 1)
         #expect(plan.destinationPreview == nil)
         #expect(plan.requiredBytes == 0)
+    }
+
+    @Test
+    func sourceExtensionCanonicalizesHighEfficiencyNEFIdentity() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let nefURL = root.appendingPathComponent("high-efficiency.NeF")
+        try Data("nef".utf8).write(to: nefURL)
+        let metadata = fixtureMetadata(fileType: "NRW", shutter: 81)
+        let file = ScannedFile(sourceURL: nefURL, dcimRelativePath: "100NIKON/high-efficiency.NeF", byteCount: 3, metadata: metadata)
+        let canonicalIdentity = PrimaryCaptureIdentity(cameraSerialNumber: "3001234", shutterCount: 81, fileType: "NEF")
+        let scan = CardScan(
+            volume: MountedVolume(id: "card", name: "NIKON", mountURL: root),
+            dcimURL: root,
+            files: [file]
+        )
+
+        let plan = try await ImportPlanner(
+            history: FixtureHistory(completed: [canonicalIdentity]),
+            destinationRoot: root.appendingPathComponent("TEMP")
+        ).makePlan(from: scan)
+
+        #expect(file.metadata?.fileType == "NRW")
+        #expect(file.workflowFileType == "NEF")
+        #expect(file.fileType == "NEF")
+        #expect(file.requiresNEFMetadata)
+        #expect(plan.previouslyImportedCount == 1)
+
+        let actualNRW = ScannedFile(
+            sourceURL: root.appendingPathComponent("compact.NRW"),
+            dcimRelativePath: "100NIKON/compact.NRW",
+            byteCount: 1,
+            metadata: fixtureMetadata(fileType: "NEF", shutter: 82)
+        )
+        #expect(actualNRW.workflowFileType == "NRW")
+        #expect(actualNRW.fileType == "NRW")
+        #expect(!actualNRW.requiresNEFMetadata)
+    }
+
+    @Test
+    func fallbackIdentityAlsoUsesCanonicalNEFExtension() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("fallback.NEF")
+        try Data("fallback".utf8).write(to: source)
+        let metadata = NikonMetadata(
+            fileType: "NRW",
+            cameraModel: "NIKON Z 8",
+            cameraSerialNumber: nil,
+            shutterCount: nil,
+            captureTimestamp: "2026:07:28 11:00:00",
+            captureSubseconds: "01",
+            colorSpace: "sRGB",
+            pictureControlName: "Neutral",
+            flash: NikonFlashMetadata()
+        )
+        let key = FallbackCaptureKey(
+            captureTimestamp: "2026:07:28 11:00:00",
+            captureSubseconds: "01",
+            fileType: "NEF",
+            byteCount: 8
+        )
+        let history = FixtureHistory(candidates: [
+            key: [HistoricalAsset(primaryIdentity: nil, fallbackKey: key, sha256: "matching-sha")]
+        ])
+        let file = ScannedFile(sourceURL: source, dcimRelativePath: "100NIKON/fallback.NEF", byteCount: 8, metadata: metadata)
+        let scan = CardScan(
+            volume: MountedVolume(id: "card", name: "NIKON", mountURL: root),
+            dcimURL: root,
+            files: [file]
+        )
+
+        let plan = try await ImportPlanner(
+            history: history,
+            checksumCalculator: FixtureChecksum(value: "matching-sha"),
+            destinationRoot: root.appendingPathComponent("TEMP")
+        ).makePlan(from: scan)
+
+        #expect(plan.previouslyImportedCount == 1)
+        #expect(plan.destinationPreview == nil)
+    }
+}
+
+struct CanonicalNEFWorkflowRegressionTests {
+    @Test
+    func copyAndMetadataPipelineProcessNEFDescribedByExifToolAsNRW() async throws {
+        let root = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let card = root.appendingPathComponent("Card/DCIM/100NIKON", isDirectory: true)
+        try FileManager.default.createDirectory(at: card, withIntermediateDirectories: true)
+        let source = card.appendingPathComponent("high-efficiency.NEF")
+        try Data("verified high efficiency nef".utf8).write(to: source)
+        let metadata = fixtureMetadata(fileType: "NRW", shutter: 91)
+        let file = ScannedFile(sourceURL: source, dcimRelativePath: "100NIKON/high-efficiency.NEF", byteCount: 28, metadata: metadata)
+        let volume = MountedVolume(id: "fixture-card", name: "NIKON Z8", mountURL: root.appendingPathComponent("Card"))
+        let scan = CardScan(volume: volume, dcimURL: card.deletingLastPathComponent(), files: [file])
+        let destination = root.appendingPathComponent("Acceptance/session", isDirectory: true)
+        let plan = ImportPlan(
+            scan: scan,
+            items: [PlannedImportItem(file: file, disposition: .new, attentionReason: nil)],
+            requiredBytes: ImportPlan.estimatedRequiredBytes(for: [file]),
+            destinationPreview: destination
+        )
+        let history = try SQLiteImportHistory(databaseURL: root.appendingPathComponent("history.sqlite"))
+
+        let copyResult = try await RecoverableCopyEngine(
+            persistence: history,
+            capacityChecker: FixedCapacity()
+        ).start(plan: plan, control: CopyControl()) { _ in }
+        guard case let .completed(copied) = copyResult else {
+            Issue.record("Expected verified copy")
+            return
+        }
+
+        let copiedAttempt = try #require(copied.attempts.first)
+        #expect(copied.status == .awaitingMetadata)
+        #expect(copiedAttempt.item.file.workflowFileType == "NEF")
+        #expect(copiedAttempt.status == .copyVerified)
+        #expect(copied.requiredNEFMetadataAttempts.count == 1)
+        #expect(!copied.requiredNEFMetadataIsComplete)
+
+        let provider = NRWMetadataProvider(metadata: metadata)
+        let progress = MetadataProgressRecorder()
+        let pipeline = NEFMetadataPipeline(
+            reader: provider,
+            writer: LightroomXMPWriter(extractor: provider),
+            persistence: history
+        )
+        let metadataResult = try await pipeline.process(sessionID: copied.id) { value in
+            await progress.record(value)
+        }
+        guard case let .completed(processed) = metadataResult else {
+            Issue.record("Expected metadata completion")
+            return
+        }
+
+        let processedAttempt = try #require(processed.attempts.first)
+        let outcome = try #require(try await history.loadMetadataOutcome(attemptID: processedAttempt.id))
+        let sidecar = try #require(outcome.sidecarURL)
+        let xmp = try String(contentsOf: sidecar, encoding: .utf8)
+        #expect(processedAttempt.status == .complete)
+        #expect(processed.requiredNEFMetadataIsComplete)
+        #expect(outcome.status == .complete)
+        #expect(outcome.sidecarForExtension == "NEF")
+        #expect(xmp.contains("Purple"))
+        #expect(xmp.contains("SidecarForExtension=\"NEF\"") || xmp.contains("SidecarForExtension='NEF'"))
+        #expect(await provider.reportedFileTypes() == ["NRW"])
+        #expect(await progress.values().last?.totalFiles == 1)
+        #expect(await progress.values().last?.completedFiles == 1)
+
+        let canonical = PrimaryCaptureIdentity(cameraSerialNumber: "3001234", shutterCount: 91, fileType: "NEF")
+        let descriptive = PrimaryCaptureIdentity(cameraSerialNumber: "3001234", shutterCount: 91, fileType: "NRW")
+        #expect(try await history.containsCompleted(canonical))
+        #expect(!(try await history.containsCompleted(descriptive)))
+        #expect(try await history.finalizeSession(id: processed.id).finalizedAt != nil)
+    }
+
+    @Test
+    func sqliteFinalizerRejectsNEFPathEvenWhenStoredTypeIsNRW() async throws {
+        let fixture = try CopyFixture(fileType: "NEF", bytes: 17)
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.destination, withIntermediateDirectories: true)
+        let session = try await fixture.history.createSession(for: fixture.plan, destination: fixture.destination)
+        let attempt = try #require(session.attempts.first)
+        try await fixture.history.transitionAttempt(id: attempt.id, status: .complete, checksum: "fixture-sha", error: nil)
+        try updateStoredFileType(to: "NRW", attemptID: attempt.id, databaseURL: fixture.root.appendingPathComponent("history.sqlite"))
+
+        await #expect(throws: ImportHistoryError.self) {
+            try await fixture.history.finalizeSession(id: session.id)
+        }
+        #expect(try await fixture.history.loadSession(id: session.id)?.finalizedAt == nil)
+    }
+
+    @Test
+    func actualNRWDoesNotAcquireNEFSidecarRequirement() async throws {
+        let fixture = try CopyFixture(fileType: "NRW", bytes: 11)
+        defer { fixture.remove() }
+        let copyResult = try await RecoverableCopyEngine(
+            persistence: fixture.history,
+            capacityChecker: FixedCapacity()
+        ).start(plan: fixture.plan, control: CopyControl()) { _ in }
+        guard case let .completed(copied) = copyResult else {
+            Issue.record("Expected NRW copy completion")
+            return
+        }
+
+        #expect(copied.attempts.first?.item.file.workflowFileType == "NRW")
+        #expect(copied.attempts.first?.status == .complete)
+        #expect(copied.requiredNEFMetadataAttempts.isEmpty)
+        #expect(try await fixture.history.finalizeSession(id: copied.id).finalizedAt != nil)
+    }
+
+    @Test
+    func metadataPipelineMakesUnprocessableRequiredNEFRecoverable() async throws {
+        let fixture = try CopyFixture(fileType: "NEF", bytes: 9)
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.destination, withIntermediateDirectories: true)
+        let session = try await fixture.history.createSession(for: fixture.plan, destination: fixture.destination)
+        let provider = NRWMetadataProvider(metadata: fixtureMetadata(fileType: "NRW", shutter: 42))
+        let pipeline = NEFMetadataPipeline(reader: provider, writer: LightroomXMPWriter(extractor: provider), persistence: fixture.history)
+
+        let result = try await pipeline.process(sessionID: session.id) { _ in }
+
+        guard case let .recoverable(recovered, outcome) = result else {
+            Issue.record("Expected metadata recovery")
+            return
+        }
+        #expect(recovered.status == .metadataRecoverable)
+        #expect(recovered.attempts.first?.status == .metadataRecoverable)
+        #expect(outcome.failureStage == .persistence)
+        #expect(outcome.lastError?.contains("not in a processable metadata state") == true)
+        #expect(await provider.requestedFiles().isEmpty)
     }
 }
 
@@ -477,6 +690,29 @@ private actor RecordingMetadataReader: NikonMetadataReading {
     func pathsRead() -> Set<URL> { recorded }
 }
 
+private actor NRWMetadataProvider: NikonMetadataReading, EmbeddedXMPExtracting {
+    private let metadata: NikonMetadata
+    private var files: [URL] = []
+
+    init(metadata: NikonMetadata) { self.metadata = metadata }
+
+    func readMetadata(for files: [URL]) -> [URL: NikonMetadata] {
+        self.files.append(contentsOf: files.map(\.standardizedFileURL))
+        return Dictionary(uniqueKeysWithValues: files.map { ($0.standardizedFileURL, metadata) })
+    }
+
+    func extractEmbeddedXMP(from nefURL: URL) -> Data? { nil }
+
+    func requestedFiles() -> [URL] { files }
+    func reportedFileTypes() -> [String] { files.map { _ in metadata.fileType } }
+}
+
+private actor MetadataProgressRecorder {
+    private var recorded: [MetadataProgress] = []
+    func record(_ progress: MetadataProgress) { recorded.append(progress) }
+    func values() -> [MetadataProgress] { recorded }
+}
+
 private actor FixtureHistory: ImportHistoryQuerying {
     private let completed: Set<PrimaryCaptureIdentity>
     private let candidates: [FallbackCaptureKey: [HistoricalAsset]]
@@ -519,4 +755,23 @@ private func makeTemporaryDirectory() throws -> URL {
         .appendingPathComponent("NikonCardImporterTests-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
+}
+
+private func updateStoredFileType(to fileType: String, attemptID: String, databaseURL: URL) throws {
+    var database: OpaquePointer?
+    guard sqlite3_open_v2(databaseURL.path, &database, SQLITE_OPEN_READWRITE, nil) == SQLITE_OK, let database else {
+        throw NSError(domain: "CanonicalNEFWorkflowRegressionTests", code: 1, userInfo: [NSLocalizedDescriptionKey: "Could not open fixture database"])
+    }
+    defer { sqlite3_close(database) }
+    var statement: OpaquePointer?
+    guard sqlite3_prepare_v2(database, "UPDATE import_attempts SET file_type=? WHERE id=?;", -1, &statement, nil) == SQLITE_OK, let statement else {
+        throw NSError(domain: "CanonicalNEFWorkflowRegressionTests", code: 2, userInfo: [NSLocalizedDescriptionKey: "Could not prepare fixture mutation"])
+    }
+    defer { sqlite3_finalize(statement) }
+    let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+    sqlite3_bind_text(statement, 1, fileType, -1, transient)
+    sqlite3_bind_text(statement, 2, attemptID, -1, transient)
+    guard sqlite3_step(statement) == SQLITE_DONE else {
+        throw NSError(domain: "CanonicalNEFWorkflowRegressionTests", code: 3, userInfo: [NSLocalizedDescriptionKey: "Could not mutate fixture row"])
+    }
 }

@@ -3,7 +3,7 @@ import SQLite3
 
 extension SQLiteImportHistory: MetadataStatePersisting {
     func beginMetadata(attemptID: String) throws {
-        let statement = try prepare("UPDATE import_attempts SET status='metadataProcessing', last_error=NULL WHERE id=? AND status IN ('copyVerified','metadataProcessing','metadataRecoverable');")
+        let statement = try prepare("UPDATE import_attempts SET status='metadataProcessing', last_error=NULL WHERE id=? AND status IN ('copyVerified','metadataPending','metadataProcessing','metadataRecoverable');")
         defer { sqlite3_finalize(statement) }; bind(attemptID, to: 1, in: statement)
         guard sqlite3_step(statement) == SQLITE_DONE else { throw currentError() }
     }
