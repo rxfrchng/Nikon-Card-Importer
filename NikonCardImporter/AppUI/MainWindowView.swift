@@ -590,7 +590,7 @@ struct MainWindowView: View {
                 Text(destination.path).font(.caption).textSelection(.enabled)
                 Button("Reveal Destination") { NSWorkspace.shared.activateFileViewerSelecting([destination]) }
             }
-            Text("The staged files can now be imported into Adobe Lightroom CC/Desktop and synchronized to the cloud.").foregroundStyle(.secondary)
+            Text("The copied files are ready for local browsing in Adobe Lightroom CC/Desktop.").foregroundStyle(.secondary)
             Button("Dismiss / Scan Again") { model.dismissCompletion() }.buttonStyle(.borderedProminent)
         }.padding(32).frame(maxWidth: 720)
     }

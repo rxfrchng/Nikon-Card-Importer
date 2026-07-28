@@ -1,6 +1,6 @@
 # Nikon Card Importer
 
-Nikon Card Importer is a native macOS SwiftUI staging application for Adobe Lightroom CC/Desktop and its cloud library. It safely discovers Nikon cards, previews an import plan, performs verified recoverable copies into `~/Pictures/TEMP`, writes Lightroom-compatible NEF XMP metadata, records durable history, and ejects the exact source card only after a completed import.
+Nikon Card Importer is a native macOS SwiftUI staging application for local browsing in Adobe Lightroom CC/Desktop. It safely discovers Nikon cards, previews an import plan, performs verified recoverable copies into `~/Pictures/TEMP`, writes Lightroom-compatible NEF XMP metadata, records durable history, and ejects the exact source card only after a completed import. Uploading or importing files into Lightroom's cloud library is outside the application workflow.
 
 It does not automate Lightroom, use an Adobe cloud API, integrate with Lightroom Classic, delete card files, or format cards.
 
