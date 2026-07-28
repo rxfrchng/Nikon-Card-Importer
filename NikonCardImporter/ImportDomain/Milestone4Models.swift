@@ -1,7 +1,14 @@
 import Foundation
 
 enum EjectRequestMode: String, Hashable, Sendable { case automatic, explicit }
-enum EjectStepResult: String, Hashable, Sendable { case notAttempted, succeeded, failed, alreadyRemoved, finishedWithoutEjecting }
+enum EjectStepResult: String, Hashable, Sendable {
+    case notAttempted
+    case succeeded
+    case failed
+    case alreadyRemoved
+    case finishedWithoutEjecting
+    case suppressedAcceptance
+}
 
 struct EjectAttemptRecord: Identifiable, Hashable, Sendable {
     let id: String

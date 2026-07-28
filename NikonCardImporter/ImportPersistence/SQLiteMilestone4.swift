@@ -78,7 +78,7 @@ extension SQLiteImportHistory: SessionFinalizing, EjectStatePersisting, HistoryM
     }
 
     func latestResolvedCompletedSession() throws -> (CopySessionRecord, EjectAttemptRecord)? {
-        let statement = try prepare("SELECT s.id FROM import_sessions s JOIN eject_attempts e ON e.session_id=s.id WHERE s.status='completed' AND s.finalized_at IS NOT NULL AND e.eject_result IN ('succeeded','alreadyRemoved','finishedWithoutEjecting') ORDER BY e.attempted_at DESC LIMIT 1;")
+        let statement = try prepare("SELECT s.id FROM import_sessions s JOIN eject_attempts e ON e.session_id=s.id WHERE s.status='completed' AND s.finalized_at IS NOT NULL AND e.eject_result IN ('succeeded','alreadyRemoved','finishedWithoutEjecting','suppressedAcceptance') ORDER BY e.attempted_at DESC LIMIT 1;")
         defer { sqlite3_finalize(statement) }
         guard sqlite3_step(statement) == SQLITE_ROW, let id = text(at: 0, in: statement), let session = try loadSession(id: id), let eject = try latestEjectAttempt(sessionID: id) else { return nil }
         return (session, eject)

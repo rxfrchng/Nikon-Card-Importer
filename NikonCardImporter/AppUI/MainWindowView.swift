@@ -10,38 +10,51 @@ struct MainWindowView: View {
     @State private var isShowingDiagnostics = false
     @State private var liveMonitoringStarted = false
     @State private var activeBootstrapMode: AppBootstrapMode?
+    @State private var activeConfiguration: AppCompositionConfiguration?
+    @State private var bootstrapFailure: String?
+    @State private var pendingAcceptanceAcknowledgement = false
+    @State private var acceptanceAcknowledged = false
     @State private var monitorTaskController = LiveMonitorTaskController()
     private let requestedBootstrapMode: AppBootstrapMode?
     private let usesInjectedModel: Bool
-    private let preflight: any ReleasePreflightChecking
+    private let preflightOverride: (any ReleasePreflightChecking)?
 
     init(
         bootstrapMode: AppBootstrapMode? = nil,
-        preflight: any ReleasePreflightChecking = ReleasePreflightService.live(),
+        preflight: (any ReleasePreflightChecking)? = nil,
         model: ImportDashboardModel? = nil
     ) {
         requestedBootstrapMode = bootstrapMode
         usesInjectedModel = model != nil
-        self.preflight = preflight
+        preflightOverride = preflight
         _model = State(initialValue: model ?? .isolated())
         _activeBootstrapMode = State(initialValue: bootstrapMode)
+        _activeConfiguration = State(initialValue: bootstrapMode.map { .resolve(mode: $0) })
     }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if activeBootstrapMode == nil {
-                    progressView(title: "Preparing application", detail: "Live services remain disabled")
-                } else if activeBootstrapMode?.permitsLiveServices == true, preflightReport == nil {
-                    progressView(title: "Checking prerequisites", detail: "No card or TEMP folder is being scanned")
-                } else if let report = preflightReport, !report.canStartMonitoring {
-                    preflightFailureView(report)
-                } else if let report = preflightReport,
-                          activeBootstrapMode?.permitsLiveServices == true,
-                          !liveMonitoringStarted {
-                    preflightReadyView(report)
-                } else {
-                    dashboardContent
+            VStack(spacing: 0) {
+                if let configuration = activeConfiguration,
+                   let banner = AcceptanceUIPolicy.banner(configuration: configuration) {
+                    acceptanceBanner(banner)
+                }
+                Group {
+                    if let bootstrapFailure {
+                        bootstrapFailureView(bootstrapFailure)
+                    } else if activeBootstrapMode == nil {
+                        progressView(title: "Preparing application", detail: "Live services remain disabled")
+                    } else if activeBootstrapMode?.permitsLiveServices == true, preflightReport == nil {
+                        progressView(title: "Checking prerequisites", detail: "No card or destination contents are being scanned")
+                    } else if let report = preflightReport, !report.canStartMonitoring {
+                        preflightFailureView(report)
+                    } else if let report = preflightReport,
+                              activeBootstrapMode?.permitsLiveServices == true,
+                              !liveMonitoringStarted {
+                        preflightReadyView(report)
+                    } else {
+                        dashboardContent
+                    }
                 }
             }
             .navigationTitle("Nikon Card Importer")
@@ -63,10 +76,21 @@ struct MainWindowView: View {
         }
         .frame(minWidth: 820, minHeight: 560)
         .task {
-            let resolvedMode = requestedBootstrapMode ?? AppRuntimePolicy.currentMode()
-            activeBootstrapMode = resolvedMode
-            guard resolvedMode.permitsLiveServices else { return }
-            await runPreflight()
+            let resolution = requestedBootstrapMode.map(AppBootstrapResolution.ready)
+                ?? AppRuntimePolicy.currentResolution()
+            switch resolution {
+            case let .blocked(message):
+                bootstrapFailure = message
+                activeBootstrapMode = nil
+                activeConfiguration = nil
+            case let .ready(resolvedMode):
+                bootstrapFailure = nil
+                activeBootstrapMode = resolvedMode
+                let configuration = AppCompositionConfiguration.resolve(mode: resolvedMode)
+                activeConfiguration = configuration
+                guard resolvedMode.permitsLiveServices else { return }
+                await runPreflight(configuration: configuration)
+            }
         }
         .task(id: liveMonitoringStarted) {
             guard liveMonitoringStarted, let report = preflightReport else { return }
@@ -95,6 +119,25 @@ struct MainWindowView: View {
             Button("Forget Selected History", role: .destructive) { Task { await model.forgetHistory(historySelection); historySelection.removeAll() } }
             Button("Cancel", role: .cancel) {}
         } message: { Text("Only database history and duplicate eligibility are removed. Originals, sidecars, TEMP folders, and card files are never deleted.") }
+        .confirmationDialog(
+            "Authorize Stage C acceptance monitoring?",
+            isPresented: $pendingAcceptanceAcknowledgement,
+            titleVisibility: .visible
+        ) {
+            Button("Acknowledge and Start Monitoring") {
+                acceptanceAcknowledged = true
+                authorizeLiveMonitoring()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            if let configuration = activeConfiguration {
+                Text(
+                    "Files will be copied only to \(configuration.storage.destinationRoot.path). "
+                    + "A separate acceptance database is in use at \(configuration.storage.databaseURL.path). "
+                    + "The card will not be ejected."
+                )
+            }
+        }
     }
 
     @ViewBuilder
@@ -145,23 +188,48 @@ struct MainWindowView: View {
         }
     }
 
-    private func runPreflight() async {
+    private func runPreflight(configuration: AppCompositionConfiguration) async {
         guard !isRunningPreflight else { return }
         isRunningPreflight = true
-        let report = await preflight.run()
+        let checker = preflightOverride ?? ReleasePreflightService.live(configuration: configuration)
+        let report = await checker.run()
         preflightReport = report
         isRunningPreflight = false
     }
 
     private func authorizeLiveMonitoring() {
         guard let report = preflightReport,
+              let configuration = activeConfiguration,
+              AcceptanceUIPolicy.canAuthorizeMonitoring(
+                mode: configuration.mode,
+                acknowledged: acceptanceAcknowledged
+              ),
               AppCompositionPolicy.shouldConstructLiveServices(
                 mode: activeBootstrapMode ?? .fixture,
                 preflightPassed: report.canStartMonitoring,
                 liveMonitoringAuthorized: true
               ) else { return }
-        if !usesInjectedModel { model = .live() }
+        if !usesInjectedModel { model = .live(configuration: configuration) }
         liveMonitoringStarted = true
+    }
+
+    private func bootstrapFailureView(_ message: String) -> some View {
+        ContentUnavailableView(
+            "Acceptance activation blocked",
+            systemImage: "lock.trianglebadge.exclamationmark",
+            description: Text(message)
+        )
+    }
+
+    private func acceptanceBanner(_ text: String) -> some View {
+        Text(text)
+            .font(.headline.monospaced())
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 12)
+            .background(Color.red)
+            .accessibilityLabel(text)
     }
 
     private func preflightFailureView(_ report: PreflightReport) -> some View {
@@ -181,7 +249,9 @@ struct MainWindowView: View {
                 }
                 Button("Retry Preflight") {
                     preflightReport = nil
-                    Task { await runPreflight() }
+                    if let configuration = activeConfiguration {
+                        Task { await runPreflight(configuration: configuration) }
+                    }
                 }.buttonStyle(.borderedProminent)
             }.padding(32).frame(maxWidth: 720, alignment: .leading)
         }
@@ -199,13 +269,22 @@ struct MainWindowView: View {
             Text("Starting monitoring will enumerate mounted volumes and may cause macOS to request Removable Volumes access. Card detection and plan review remain read-only.")
                 .font(.callout).foregroundStyle(.secondary)
             Button("Start Live Card Monitoring") {
-                authorizeLiveMonitoring()
+                if AcceptanceUIPolicy.requiresMonitoringAcknowledgement(mode: activeBootstrapMode ?? .fixture) {
+                    pendingAcceptanceAcknowledgement = true
+                } else {
+                    authorizeLiveMonitoring()
+                }
             }.buttonStyle(.borderedProminent)
         }.padding(32).frame(maxWidth: 720, alignment: .leading)
     }
 
     private var diagnosticsView: some View {
-        let diagnostics = AppDiagnostics(bundle: .main, report: preflightReport, mode: activeBootstrapMode ?? .fixture)
+        let diagnostics = AppDiagnostics(
+            bundle: .main,
+            report: preflightReport,
+            mode: activeBootstrapMode ?? .fixture,
+            ejectionCapability: activeConfiguration?.ejectionCapability
+        )
         return NavigationStack {
             Form {
                 LabeledContent("Version", value: diagnostics.version)
@@ -214,7 +293,8 @@ struct MainWindowView: View {
                 LabeledContent("ExifTool", value: diagnostics.exifTool)
                 LabeledContent("NikonFlash.config", value: diagnostics.configuration)
                 LabeledContent("Database") { Text(diagnostics.databaseLocation).textSelection(.enabled) }
-                LabeledContent("TEMP root") { Text(diagnostics.tempRoot).textSelection(.enabled) }
+                LabeledContent("Destination root") { Text(diagnostics.tempRoot).textSelection(.enabled) }
+                LabeledContent("Ejection policy", value: diagnostics.ejectionPolicy)
                 Text("Diagnostics contain status and the displayed configured locations only; image metadata is never included.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -252,6 +332,20 @@ struct MainWindowView: View {
                         .textSelection(.enabled)
                 }
 
+                if let configuration = activeConfiguration, configuration.mode == .acceptance {
+                    VStack(alignment: .leading, spacing: 5) {
+                        Label("Automatic ejection disabled", systemImage: "externaldrive.badge.xmark")
+                            .font(.headline)
+                            .foregroundStyle(.red)
+                        Text("Stage C scratch root: \(configuration.storage.destinationRoot.path)")
+                            .font(.caption)
+                            .textSelection(.enabled)
+                        Text("Separate acceptance database: \(configuration.storage.databaseURL.path)")
+                            .font(.caption)
+                            .textSelection(.enabled)
+                    }
+                }
+
                 Divider()
 
                 HStack {
@@ -263,7 +357,8 @@ struct MainWindowView: View {
                     Button("Copy") { Task { await model.startCopy() } }
                         .buttonStyle(.borderedProminent)
                         .disabled(plan.copyItems.isEmpty || !model.hasSufficientSpace)
-                    if plan.copyItems.isEmpty {
+                    if plan.copyItems.isEmpty,
+                       AcceptanceUIPolicy.showsExplicitEject(mode: activeBootstrapMode ?? .fixture) {
                         Button("Eject Card") { Task { await model.ejectEmptyPlan() } }.buttonStyle(.bordered)
                     }
                 }
@@ -415,7 +510,9 @@ struct MainWindowView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(!model.canResume(session))
                 Button("Discard Partial Import", role: .destructive) { pendingDiscard = session }
-                Button("Safely Eject Card") { Task { await model.ejectRecoverable(session, reason: reason) } }
+                if AcceptanceUIPolicy.showsExplicitEject(mode: activeBootstrapMode ?? .fixture) {
+                    Button("Safely Eject Card") { Task { await model.ejectRecoverable(session, reason: reason) } }
+                }
             }
             if let message = model.recoveryEjectMessage { Text(message).font(.caption).foregroundStyle(.secondary) }
         }.padding(32).frame(maxWidth: 680)
@@ -450,9 +547,14 @@ struct MainWindowView: View {
             Label("Import complete; card was not ejected", systemImage: "externaldrive.badge.exclamationmark").font(.title2.weight(.semibold))
             Text(summary.ejectAttempt.errorMessage ?? "The card could not be safely ejected.")
             Text("Completed import history remains committed.").foregroundStyle(.secondary)
-            HStack {
-                Button("Retry Eject") { Task { await model.retryEject(summary) } }.buttonStyle(.borderedProminent)
-                Button("Finish Without Ejecting") { Task { await model.finishWithoutEjecting(summary) } }
+            if AcceptanceUIPolicy.showsExplicitEject(mode: activeBootstrapMode ?? .fixture) {
+                HStack {
+                    Button("Retry Eject") { Task { await model.retryEject(summary) } }.buttonStyle(.borderedProminent)
+                    Button("Finish Without Ejecting") { Task { await model.finishWithoutEjecting(summary) } }
+                }
+            } else {
+                Text("Ejection controls are disabled by the Stage C acceptance composition.")
+                    .foregroundStyle(.red)
             }
         }.padding(32).frame(maxWidth: 720)
     }
@@ -477,6 +579,13 @@ struct MainWindowView: View {
                 GridRow { Text("NEF metadata"); Text(summary.metadataComplete ? "Complete" : "Incomplete") }
                 GridRow { Text("Eject result"); Text(summary.ejectAttempt.ejectResult.rawValue) }
             }
+            if activeBootstrapMode == .acceptance {
+                Label(
+                    "Automatic ejection was suppressed for controlled acceptance. The card remains mounted.",
+                    systemImage: "externaldrive.badge.xmark"
+                )
+                .foregroundStyle(.red)
+            }
             if let destination = summary.destinationURL {
                 Text(destination.path).font(.caption).textSelection(.enabled)
                 Button("Reveal Destination") { NSWorkspace.shared.activateFileViewerSelecting([destination]) }
@@ -489,7 +598,7 @@ struct MainWindowView: View {
     private func historyAttentionView(_ issues: [ReconciliationIssue]) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             Label("History Needs Attention", systemImage: "exclamationmark.triangle").font(.title2.weight(.semibold))
-            Text("\(issues.count) TEMP item(s) were not accepted as duplicate-eligible.")
+            Text("\(issues.count) destination item(s) were not accepted as duplicate-eligible.")
             ForEach(issues.prefix(8)) { issue in VStack(alignment: .leading) { Text(issue.fileURL.lastPathComponent); Text(issue.message).font(.caption).foregroundStyle(.secondary) } }
             HStack { Button("Retry Reconciliation") { Task { await model.reconcileHistory() } }.buttonStyle(.borderedProminent); Button("Defer") { model.deferHistoryIssues() } }
         }.padding(32).frame(maxWidth: 760)
@@ -520,7 +629,9 @@ struct MainWindowView: View {
                     }.tag(record.id)
                 }
                 HStack {
-                    Button("Reconcile TEMP") { Task { await model.reconcileHistory() } }
+                    Button(activeBootstrapMode == .acceptance ? "Reconcile Acceptance Scratch" : "Reconcile TEMP") {
+                        Task { await model.reconcileHistory() }
+                    }
                     Spacer()
                     Button("Forget Selected History", role: .destructive) { pendingHistoryForget = true }.disabled(historySelection.isEmpty)
                 }

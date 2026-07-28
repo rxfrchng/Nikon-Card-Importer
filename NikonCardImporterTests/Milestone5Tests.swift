@@ -215,3 +215,534 @@ private actor FixtureReleaseInspector: ReleaseEnvironmentInspecting {
         failing.contains(id) ? .failure("Injected \(id.rawValue) failure.") : success
     }
 }
+
+@Suite("Stage C acceptance composition")
+struct StageCAcceptanceCompositionTests {
+    @Test("Stage C launcher builds only clean reviewed source and has no prebuilt override")
+    func launchHelperEnforcesReviewedSource() throws {
+        let projectRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let helperURL = projectRoot.appendingPathComponent("Scripts/launch-stage-c-acceptance.sh")
+        let helper = try String(contentsOf: helperURL, encoding: .utf8)
+
+        #expect(!helper.contains("NIKON_STAGE_C_APP_PATH"))
+        #expect(helper.contains("${DEVELOPMENT_TEAM:?"))
+        #expect(helper.contains("status --porcelain"))
+        #expect(helper.contains("rev-parse HEAD"))
+        #expect(helper.contains("NIKON_STAGE_C_EXPECTED_HEAD"))
+        #expect(helper.contains("clean build"))
+        #expect(helper.contains("codesign --verify --deep --strict"))
+        #expect(helper.contains("NIKON_IMPORTER_MODE=acceptance"))
+        #expect(helper.contains(AppRuntimePolicy.acceptanceAcknowledgementArgument))
+
+        let teamCheck = try #require(helper.range(of: "${DEVELOPMENT_TEAM:?"))
+        let build = try #require(helper.range(of: "/usr/bin/xcodebuild"))
+        let signature = try #require(helper.range(of: "/usr/bin/codesign --verify"))
+        #expect(teamCheck.lowerBound < build.lowerBound)
+        #expect(build.lowerBound < signature.lowerBound)
+    }
+
+    @Test("Acceptance activation requires the exact paired opt-in and production remains default")
+    func activationIsExplicitAndFailClosed() {
+        let clean = AppRuntimePolicy.resolve(
+            environment: [:],
+            xctestClassPresent: false,
+            testBundlePresent: false,
+            arguments: []
+        )
+        #expect(clean == .ready(.production))
+
+        let accepted = AppRuntimePolicy.resolve(
+            environment: [AppRuntimePolicy.acceptanceEnvironmentKey: AppRuntimePolicy.acceptanceEnvironmentValue],
+            xctestClassPresent: false,
+            testBundlePresent: false,
+            arguments: [AppRuntimePolicy.acceptanceAcknowledgementArgument]
+        )
+        #expect(accepted == .ready(.acceptance))
+
+        let environmentOnly = AppRuntimePolicy.resolve(
+            environment: [AppRuntimePolicy.acceptanceEnvironmentKey: AppRuntimePolicy.acceptanceEnvironmentValue],
+            xctestClassPresent: false,
+            testBundlePresent: false,
+            arguments: []
+        )
+        let argumentOnly = AppRuntimePolicy.resolve(
+            environment: [:],
+            xctestClassPresent: false,
+            testBundlePresent: false,
+            arguments: [AppRuntimePolicy.acceptanceAcknowledgementArgument]
+        )
+        guard case let .blocked(environmentMessage) = environmentOnly,
+              case let .blocked(argumentMessage) = argumentOnly else {
+            Issue.record("Partial acceptance activation must fail closed")
+            return
+        }
+        #expect(environmentMessage.contains("incomplete"))
+        #expect(argumentMessage.contains("incomplete"))
+    }
+
+    @Test("XCTest, preview, and fixture isolation override acceptance flags")
+    func isolatedModesCannotActivateAcceptance() {
+        let activation = [
+            AppRuntimePolicy.acceptanceEnvironmentKey: AppRuntimePolicy.acceptanceEnvironmentValue
+        ]
+        let acknowledgement = [AppRuntimePolicy.acceptanceAcknowledgementArgument]
+
+        #expect(AppRuntimePolicy.resolve(
+            environment: activation,
+            xctestClassPresent: true,
+            testBundlePresent: false,
+            arguments: acknowledgement
+        ) == .ready(.xctest))
+        #expect(AppRuntimePolicy.resolve(
+            environment: activation.merging(["XCODE_RUNNING_FOR_PREVIEWS": "1"]) { _, new in new },
+            xctestClassPresent: false,
+            testBundlePresent: false,
+            arguments: acknowledgement
+        ) == .ready(.preview))
+        #expect(AppRuntimePolicy.resolve(
+            environment: activation.merging(["NIKON_IMPORTER_FIXTURE_MODE": "1"]) { _, new in new },
+            xctestClassPresent: false,
+            testBundlePresent: false,
+            arguments: acknowledgement
+        ) == .ready(.fixture))
+        #expect(!AppBootstrapMode.xctest.permitsLiveServices)
+        #expect(!AppBootstrapMode.preview.permitsLiveServices)
+        #expect(!AppBootstrapMode.fixture.permitsLiveServices)
+        #expect(AppBootstrapMode.acceptance.permitsLiveServices)
+    }
+
+    @Test("Portable production and acceptance storage never alias")
+    func storageResolutionIsPortableAndSeparate() {
+        let home = URL(fileURLWithPath: "/fixture/home", isDirectory: true)
+        let production = AppCompositionConfiguration.resolve(mode: .production, homeDirectory: home)
+        let acceptance = AppCompositionConfiguration.resolve(mode: .acceptance, homeDirectory: home)
+
+        #expect(production.storage.destinationRoot.path == "/fixture/home/Pictures/TEMP")
+        #expect(acceptance.storage.destinationRoot.path == "/fixture/home/Pictures/NikonCardImporter-Acceptance")
+        #expect(production.storage.databaseURL.path == "/fixture/home/Library/Application Support/Nikon Card Importer/ImportHistory.sqlite")
+        #expect(acceptance.storage.databaseURL.path == "/fixture/home/Library/Application Support/Nikon Card Importer Acceptance/ImportHistory.sqlite")
+        #expect(production.storage.destinationRoot != acceptance.storage.destinationRoot)
+        #expect(production.storage.databaseURL != acceptance.storage.databaseURL)
+        #expect(production.ejectionCapability == .automaticProduction)
+        #expect(acceptance.ejectionCapability == .suppressedAcceptance)
+    }
+
+    @Test("Acceptance preflight checks and closes only its selected database without creating the scratch root")
+    func preflightUsesOnlyAcceptanceStorageAndCreatesNoDestination() async throws {
+        let home = try stageCTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(
+            at: home.appendingPathComponent("Pictures", isDirectory: true),
+            withIntermediateDirectories: true
+        )
+        let configuration = AppCompositionConfiguration.resolve(mode: .acceptance, homeDirectory: home)
+        let database = StageCPreflightDatabase()
+        let factory = StageCPreflightFactory(database: database)
+        let inspector = SystemReleaseEnvironmentInspector(
+            databaseURL: configuration.storage.databaseURL,
+            tempRootURL: configuration.storage.destinationRoot,
+            databaseFactory: factory
+        )
+
+        let destination = await inspector.inspectTEMPParent()
+        let history = await inspector.inspectDatabase()
+
+        #expect(destination.succeeded)
+        #expect(history.succeeded)
+        #expect(factory.openedURLs == [configuration.storage.databaseURL])
+        #expect(await database.validationCount == 1)
+        #expect(await database.closeCount == 1)
+        #expect(!FileManager.default.fileExists(atPath: configuration.storage.destinationRoot.path))
+        #expect(!FileManager.default.fileExists(atPath: configuration.storage.databaseURL.path))
+        #expect(!FileManager.default.fileExists(atPath: configuration.storage.databaseURL.deletingLastPathComponent().path))
+    }
+
+    @Test("Acceptance history is independent and its planner previews only the scratch root")
+    func separateHistoryAndScratchPlan() async throws {
+        let root = try stageCTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let productionConfiguration = AppCompositionConfiguration.resolve(mode: .production, homeDirectory: root)
+        let acceptanceConfiguration = AppCompositionConfiguration.resolve(mode: .acceptance, homeDirectory: root)
+        let production = try SQLiteImportHistory(databaseURL: root.appendingPathComponent("production.sqlite"))
+        let acceptance = try SQLiteImportHistory(databaseURL: root.appendingPathComponent("acceptance.sqlite"))
+        let identity = PrimaryCaptureIdentity(cameraSerialNumber: "stage-c-camera", shutterCount: 42, fileType: "JPG")
+        try await production.recordCompleted([
+            HistoricalAsset(primaryIdentity: identity, fallbackKey: nil, sha256: "production-only")
+        ])
+        let source = root.appendingPathComponent("Card/DCIM/100NIKON/DSC_0042.JPG")
+        let metadata = NikonMetadata(
+            fileType: "JPG",
+            cameraModel: "NIKON Z 8",
+            cameraSerialNumber: identity.cameraSerialNumber,
+            shutterCount: identity.shutterCount,
+            captureTimestamp: "2026:07:28 10:00:00",
+            captureSubseconds: "01",
+            colorSpace: "sRGB",
+            pictureControlName: "Standard",
+            flash: NikonFlashMetadata()
+        )
+        let volume = MountedVolume(id: "stage-c-volume", name: "NIKON Z 8", mountURL: root.appendingPathComponent("Card"))
+        let scan = CardScan(
+            volume: volume,
+            dcimURL: root.appendingPathComponent("Card/DCIM"),
+            files: [ScannedFile(sourceURL: source, dcimRelativePath: "100NIKON/DSC_0042.JPG", byteCount: 10, metadata: metadata)]
+        )
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        let productionPlan = try await ImportPlanner(
+            history: production,
+            destinationRoot: productionConfiguration.storage.destinationRoot,
+            now: { now }
+        ).makePlan(from: scan)
+        let acceptancePlan = try await ImportPlanner(
+            history: acceptance,
+            destinationRoot: acceptanceConfiguration.storage.destinationRoot,
+            now: { now }
+        ).makePlan(from: scan)
+
+        #expect(productionPlan.previouslyImportedCount == 1)
+        #expect(acceptancePlan.newCount == 1)
+        #expect(acceptancePlan.destinationPreview?.deletingLastPathComponent() == acceptanceConfiguration.storage.destinationRoot)
+        #expect(!FileManager.default.fileExists(atPath: acceptanceConfiguration.storage.destinationRoot.path))
+        try await production.close()
+        try await acceptance.close()
+    }
+
+    @Test("Acceptance banner, acknowledgement, eject controls, and diagnostics state the active guardrails")
+    func presentationAndDiagnosticsAreExplicit() {
+        let configuration = AppCompositionConfiguration.resolve(
+            mode: .acceptance,
+            homeDirectory: URL(fileURLWithPath: "/fixture/home", isDirectory: true)
+        )
+        let banner = AcceptanceUIPolicy.banner(configuration: configuration)
+        #expect(banner?.contains("STAGE C ACCEPTANCE MODE") == true)
+        #expect(banner?.contains(configuration.storage.destinationRoot.path) == true)
+        #expect(banner?.contains(configuration.storage.databaseURL.path) == true)
+        #expect(banner?.contains("Automatic ejection disabled") == true)
+        #expect(AcceptanceUIPolicy.requiresMonitoringAcknowledgement(mode: .acceptance))
+        #expect(!AcceptanceUIPolicy.canAuthorizeMonitoring(mode: .acceptance, acknowledged: false))
+        #expect(AcceptanceUIPolicy.canAuthorizeMonitoring(mode: .acceptance, acknowledged: true))
+        #expect(!AcceptanceUIPolicy.showsExplicitEject(mode: .acceptance))
+        #expect(AcceptanceUIPolicy.showsExplicitEject(mode: .production))
+
+        let report = PreflightReport(
+            checks: [],
+            exifToolVersion: "13.59",
+            configurationStatus: "Bundled NikonFlash.config is readable.",
+            databaseURL: configuration.storage.databaseURL,
+            tempRootURL: configuration.storage.destinationRoot
+        )
+        let diagnostics = AppDiagnostics(
+            report: report,
+            mode: .acceptance,
+            ejectionCapability: configuration.ejectionCapability
+        )
+        #expect(diagnostics.copyText.contains("Mode: acceptance"))
+        #expect(diagnostics.copyText.contains(configuration.storage.destinationRoot.path))
+        #expect(diagnostics.copyText.contains(configuration.storage.databaseURL.path))
+        #expect(diagnostics.copyText.contains("suppressed for controlled acceptance"))
+        #expect(!diagnostics.copyText.contains("SerialNumber"))
+        #expect(!diagnostics.copyText.contains("ShutterCount"))
+        #expect(!diagnostics.copyText.contains("DCIM"))
+    }
+
+    @Test("Acceptance coordinator records suppression and never calls an ejector across finalization, empty, recovery, or retry paths")
+    @MainActor
+    func ejectionIsStructurallySuppressed() async throws {
+        let fixture = stageCCoordinatorFixture()
+        let ejector = StageCFailingEjector()
+        let finalization = StageCFinalizationStore(
+            awaiting: fixture.unfinalizedSession,
+            finalized: fixture.finalizedSession
+        )
+        let finalizingModel = stageCModel(
+            fixture: fixture,
+            finalizer: finalization,
+            ejectPersistence: finalization,
+            ejector: ejector,
+            state: .waitingForCard
+        )
+
+        await finalizingModel.restorePersistedState()
+
+        guard case let .completed(completed) = finalizingModel.state else {
+            Issue.record("Acceptance finalization should complete without ejection")
+            return
+        }
+        #expect(completed.ejectAttempt.ejectResult == .suppressedAcceptance)
+        #expect(completed.ejectAttempt.errorMessage?.contains("card remains mounted") == true)
+        #expect(await finalization.recordedAttempts.count == 1)
+
+        let emptyPlan = ImportPlan(scan: fixture.scan, items: [], requiredBytes: 0, destinationPreview: nil)
+        let emptyModel = stageCModel(
+            fixture: fixture,
+            finalizer: nil,
+            ejectPersistence: finalization,
+            ejector: ejector,
+            state: .preview(emptyPlan)
+        )
+        await emptyModel.ejectEmptyPlan()
+        guard case .preview = emptyModel.state else {
+            Issue.record("Acceptance empty plan must remain a preview without an eject control")
+            return
+        }
+
+        let recoveryModel = stageCModel(
+            fixture: fixture,
+            finalizer: nil,
+            ejectPersistence: finalization,
+            ejector: ejector,
+            state: .recoverable(fixture.recoverableSession, .cancelled)
+        )
+        await recoveryModel.ejectRecoverable(fixture.recoverableSession, reason: .cancelled)
+        #expect(recoveryModel.recoveryEjectMessage?.contains("disabled") == true)
+
+        let failedAttempt = EjectAttemptRecord(
+            id: "failed-eject",
+            sessionID: fixture.finalizedSession.id,
+            sourceVolumeID: fixture.volume.id,
+            sourceVolumeName: fixture.volume.name,
+            mountURL: fixture.volume.mountURL,
+            deviceEvidence: nil,
+            mode: .automatic,
+            attemptedAt: Date(),
+            unmountResult: .failed,
+            ejectResult: .failed,
+            errorCode: "injected",
+            errorMessage: "Injected failure"
+        )
+        let retrySummary = ImportCompletionSummary(
+            session: fixture.finalizedSession,
+            sourceVolume: fixture.volume,
+            destinationURL: fixture.finalizedSession.destinationURL,
+            copiedCount: 1,
+            skippedCount: 0,
+            failedCount: 0,
+            metadataComplete: true,
+            ejectAttempt: failedAttempt
+        )
+        let retryModel = stageCModel(
+            fixture: fixture,
+            finalizer: nil,
+            ejectPersistence: finalization,
+            ejector: ejector,
+            state: .ejectFailed(retrySummary)
+        )
+        await retryModel.retryEject(retrySummary)
+        guard case let .completed(retried) = retryModel.state else {
+            Issue.record("Acceptance retry path should resolve as suppressed without calling eject")
+            return
+        }
+        #expect(retried.ejectAttempt.ejectResult == .suppressedAcceptance)
+        #expect(await ejector.calls == 0)
+        #expect(finalizingModel.ejectionCapabilityPolicy == .suppressedAcceptance)
+        #expect(EjectionCapabilityPolicy.automaticProduction.permitsAutomaticEjection)
+        #expect(EjectionCapabilityPolicy.automaticProduction.permitsExplicitEjection)
+    }
+}
+
+private actor StageCPreflightDatabase: PreflightDatabaseChecking {
+    private(set) var validationCount = 0
+    private(set) var closeCount = 0
+
+    func validateMigrationReadiness() {
+        validationCount += 1
+    }
+
+    func close() {
+        closeCount += 1
+    }
+}
+
+private final class StageCPreflightFactory: @unchecked Sendable, PreflightDatabaseOpening {
+    let database: StageCPreflightDatabase
+    private let lock = NSLock()
+    private var _openedURLs: [URL] = []
+
+    init(database: StageCPreflightDatabase) {
+        self.database = database
+    }
+
+    var openedURLs: [URL] {
+        lock.withLock { _openedURLs }
+    }
+
+    func openDatabase(at url: URL) -> any PreflightDatabaseChecking {
+        lock.withLock { _openedURLs.append(url) }
+        return database
+    }
+}
+
+private struct StageCEmptyVolumeProvider: MountedVolumeProviding {
+    func mountedVolumes() -> [MountedVolume] { [] }
+}
+
+private actor StageCEmptyMetadataReader: NikonMetadataReading {
+    func readMetadata(for files: [URL]) -> [URL: NikonMetadata] { [:] }
+}
+
+private actor StageCEmptyHistory: ImportHistoryQuerying {
+    func containsCompleted(_ identity: PrimaryCaptureIdentity) -> Bool { false }
+    func completedCandidates(for key: FallbackCaptureKey) -> [HistoricalAsset] { [] }
+}
+
+private actor StageCFailingEjector: SafeEjecting {
+    private(set) var calls = 0
+
+    func eject(_ expected: MountedVolume) throws -> EjectExecution {
+        calls += 1
+        throw SafeEjectError.ejectFailed("The acceptance ejector must never be called")
+    }
+}
+
+private actor StageCFinalizationStore: SessionFinalizing, EjectStatePersisting {
+    private var awaiting: CopySessionRecord?
+    private let finalized: CopySessionRecord
+    private(set) var recordedAttempts: [EjectAttemptRecord] = []
+
+    init(awaiting: CopySessionRecord?, finalized: CopySessionRecord) {
+        self.awaiting = awaiting
+        self.finalized = finalized
+    }
+
+    func finalizeSession(id: String) -> CopySessionRecord {
+        awaiting = nil
+        return finalized
+    }
+
+    func sessionsAwaitingFinalization() -> [CopySessionRecord] {
+        awaiting.map { [$0] } ?? []
+    }
+
+    func recordEjectAttempt(_ attempt: EjectAttemptRecord) {
+        recordedAttempts.append(attempt)
+    }
+
+    func latestEjectAttempt(sessionID: String) -> EjectAttemptRecord? {
+        recordedAttempts.last(where: { $0.sessionID == sessionID })
+    }
+
+    func completedSessionsNeedingEjectResolution() -> [(CopySessionRecord, EjectAttemptRecord?)] { [] }
+    func legacyCompletedSessionsNeedingManualResolution() -> [CopySessionRecord] { [] }
+    func latestResolvedCompletedSession() -> (CopySessionRecord, EjectAttemptRecord)? { nil }
+}
+
+private struct StageCCoordinatorFixture {
+    let volume: MountedVolume
+    let scan: CardScan
+    let unfinalizedSession: CopySessionRecord
+    let finalizedSession: CopySessionRecord
+    let recoverableSession: CopySessionRecord
+}
+
+private func stageCCoordinatorFixture() -> StageCCoordinatorFixture {
+    let root = URL(fileURLWithPath: "/private/tmp/StageC-Coordinator-Fixture", isDirectory: true)
+    let volume = MountedVolume(id: "stage-c-volume", name: "NIKON Z 8", mountURL: root.appendingPathComponent("Card"))
+    let metadata = NikonMetadata(
+        fileType: "JPG",
+        cameraModel: "NIKON Z 8",
+        cameraSerialNumber: "stage-c-camera",
+        shutterCount: 1,
+        captureTimestamp: "2026:07:28 10:00:00",
+        captureSubseconds: "01",
+        colorSpace: "sRGB",
+        pictureControlName: "Standard",
+        flash: NikonFlashMetadata()
+    )
+    let file = ScannedFile(
+        sourceURL: volume.mountURL.appendingPathComponent("DCIM/100NIKON/DSC_0001.JPG"),
+        dcimRelativePath: "100NIKON/DSC_0001.JPG",
+        byteCount: 10,
+        metadata: metadata
+    )
+    let scan = CardScan(volume: volume, dcimURL: volume.mountURL.appendingPathComponent("DCIM"), files: [file])
+    let item = PlannedImportItem(file: file, disposition: .new, attentionReason: nil)
+    let destination = root.appendingPathComponent("Acceptance/2026-07-28 10-00-00")
+    let attempt = CopyAttemptRecord(
+        id: "stage-c-attempt",
+        sessionID: "stage-c-session",
+        item: item,
+        destinationURL: destination.appendingPathComponent(item.file.dcimRelativePath),
+        partialURL: destination.appendingPathComponent(item.file.dcimRelativePath + ".partial"),
+        status: .complete,
+        copiedBytes: item.file.byteCount,
+        finalSHA256: "fixture",
+        lastError: nil
+    )
+    let unfinalized = CopySessionRecord(
+        id: "stage-c-session",
+        sourceVolumeID: volume.id,
+        sourceVolumeName: volume.name,
+        sourceMountURL: volume.mountURL,
+        sourceMountPathWasRecorded: true,
+        destinationURL: destination,
+        status: .completed,
+        finalizedAt: nil,
+        skippedFiles: 0,
+        attempts: [attempt]
+    )
+    let finalized = CopySessionRecord(
+        id: unfinalized.id,
+        sourceVolumeID: unfinalized.sourceVolumeID,
+        sourceVolumeName: unfinalized.sourceVolumeName,
+        sourceMountURL: unfinalized.sourceMountURL,
+        sourceMountPathWasRecorded: true,
+        destinationURL: unfinalized.destinationURL,
+        status: .completed,
+        finalizedAt: Date(),
+        skippedFiles: 0,
+        attempts: [attempt]
+    )
+    let recoverable = CopySessionRecord(
+        id: unfinalized.id,
+        sourceVolumeID: unfinalized.sourceVolumeID,
+        sourceVolumeName: unfinalized.sourceVolumeName,
+        sourceMountURL: unfinalized.sourceMountURL,
+        sourceMountPathWasRecorded: true,
+        destinationURL: unfinalized.destinationURL,
+        status: .recoverable,
+        finalizedAt: nil,
+        skippedFiles: 0,
+        attempts: [attempt]
+    )
+    return StageCCoordinatorFixture(
+        volume: volume,
+        scan: scan,
+        unfinalizedSession: unfinalized,
+        finalizedSession: finalized,
+        recoverableSession: recoverable
+    )
+}
+
+@MainActor
+private func stageCModel(
+    fixture: StageCCoordinatorFixture,
+    finalizer: (any SessionFinalizing)?,
+    ejectPersistence: (any EjectStatePersisting)?,
+    ejector: any SafeEjecting,
+    state: ImportDashboardModel.State
+) -> ImportDashboardModel {
+    let root = URL(fileURLWithPath: "/private/tmp/StageC-Coordinator-Fixture/Acceptance", isDirectory: true)
+    return ImportDashboardModel(
+        monitor: CardMonitor(provider: StageCEmptyVolumeProvider()),
+        scanner: CardScanner(metadataReader: StageCEmptyMetadataReader()),
+        planner: ImportPlanner(history: StageCEmptyHistory(), destinationRoot: root),
+        seeder: nil,
+        tempRoot: root,
+        finalizer: finalizer,
+        ejectPersistence: ejectPersistence,
+        ejector: ejector,
+        ejectionCapability: .suppressedAcceptance,
+        initialState: state,
+        initialVolume: fixture.volume
+    )
+}
+
+private func stageCTemporaryDirectory() throws -> URL {
+    let url = FileManager.default.temporaryDirectory
+        .appendingPathComponent("NikonCardImporter-StageC-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    return url
+}

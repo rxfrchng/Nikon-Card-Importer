@@ -48,8 +48,11 @@ final class ImportDashboardModel {
     @ObservationIgnored private let copyControl = CopyControl()
     @ObservationIgnored private let capacityChecker: any DestinationCapacityChecking
     @ObservationIgnored private let automaticEjectionPolicy = AutomaticEjectionPolicy()
+    @ObservationIgnored private let ejectionCapability: EjectionCapabilityPolicy
     @ObservationIgnored private let startupError: String?
     private var currentVolume: MountedVolume?
+
+    var ejectionCapabilityPolicy: EjectionCapabilityPolicy { ejectionCapability }
 
     init(
         monitor: CardMonitor,
@@ -65,6 +68,7 @@ final class ImportDashboardModel {
         ejector: (any SafeEjecting)? = nil,
         leaseChecker: any CardIOLeaseChecking = NoCardIOLeases(),
         capacityChecker: any DestinationCapacityChecking = SystemDestinationCapacityChecker(),
+        ejectionCapability: EjectionCapabilityPolicy = .automaticProduction,
         startupError: String? = nil,
         initialState: State = .preparingHistory,
         initialVolume: MountedVolume? = nil
@@ -82,48 +86,54 @@ final class ImportDashboardModel {
         self.ejector = ejector
         self.leaseChecker = leaseChecker
         self.capacityChecker = capacityChecker
+        self.ejectionCapability = ejectionCapability
         self.startupError = startupError
         self.state = initialState
         self.currentVolume = initialVolume
     }
 
     static func live(fileManager: FileManager = .default) -> ImportDashboardModel {
+        live(
+            configuration: .resolve(mode: .production, homeDirectory: fileManager.homeDirectoryForCurrentUser),
+            fileManager: fileManager
+        )
+    }
+
+    static func live(
+        configuration: AppCompositionConfiguration,
+        fileManager: FileManager = .default
+    ) -> ImportDashboardModel {
         let metadata = ExifToolNikonMetadataReader()
         let monitor = CardMonitor()
         let scanner = CardScanner(metadataReader: metadata)
-        let pictures = fileManager.urls(for: .picturesDirectory, in: .userDomainMask).first
-            ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Pictures", isDirectory: true)
-        let tempRoot = pictures.appendingPathComponent("TEMP", isDirectory: true)
+        let destinationRoot = configuration.storage.destinationRoot
 
         do {
-            let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-            let databaseURL = support
-                .appendingPathComponent("Nikon Card Importer", isDirectory: true)
-                .appendingPathComponent("ImportHistory.sqlite")
-            let history = try SQLiteImportHistory(databaseURL: databaseURL)
+            let history = try SQLiteImportHistory(databaseURL: configuration.storage.databaseURL)
             let writer = LightroomXMPWriter(extractor: metadata)
             return ImportDashboardModel(
                 monitor: monitor,
                 scanner: scanner,
-                planner: ImportPlanner(history: history, destinationRoot: tempRoot),
+                planner: ImportPlanner(history: history, destinationRoot: destinationRoot),
                 seeder: HistorySeeder(history: history, metadataReader: metadata, xmpWriter: writer),
-                tempRoot: tempRoot,
+                tempRoot: destinationRoot,
                 copyEngine: RecoverableCopyEngine(persistence: history),
                 metadataPipeline: NEFMetadataPipeline(reader: metadata, writer: writer, persistence: history),
                 finalizer: history,
                 ejectPersistence: history,
                 historyManager: history,
-                ejector: SafeEjector()
+                ejector: configuration.ejectionCapability.permitsAutomaticEjection ? SafeEjector() : nil,
+                ejectionCapability: configuration.ejectionCapability
             )
         } catch {
             let unavailable = UnavailableImportHistory(message: error.localizedDescription)
             return ImportDashboardModel(
                 monitor: monitor,
                 scanner: scanner,
-                planner: ImportPlanner(history: unavailable, destinationRoot: tempRoot),
+                planner: ImportPlanner(history: unavailable, destinationRoot: destinationRoot),
                 seeder: nil,
-                tempRoot: tempRoot,
+                tempRoot: destinationRoot,
+                ejectionCapability: configuration.ejectionCapability,
                 startupError: error.localizedDescription
             )
         }
@@ -166,7 +176,9 @@ final class ImportDashboardModel {
                 state = .legacyEjectUnavailable(legacy)
             } else if let pending = try await ejectPersistence?.completedSessionsNeedingEjectResolution().first {
                 let summary = completionSummary(session: pending.0, eject: pending.1 ?? pendingEjectAttempt(for: pending.0))
-                if pending.1 == nil { await performEject(summary: summary, mode: .automatic) }
+                if !ejectionCapability.permitsAutomaticEjection || pending.1 == nil {
+                    await performEject(summary: summary, mode: .automatic)
+                }
                 else { state = .ejectFailed(summary) }
             } else if let resolved = try await ejectPersistence?.latestResolvedCompletedSession() {
                 state = .completed(completionSummary(session: resolved.0, eject: resolved.1))
@@ -239,7 +251,9 @@ final class ImportDashboardModel {
     func retryMetadata(_ session: CopySessionRecord) async { await processMetadata(session) }
 
     func ejectEmptyPlan() async {
-        guard case let .preview(plan) = state, plan.copyItems.isEmpty else { return }
+        guard ejectionCapability.permitsExplicitEjection,
+              case let .preview(plan) = state,
+              plan.copyItems.isEmpty else { return }
         let pending = EjectAttemptRecord(id: UUID().uuidString, sessionID: nil, sourceVolumeID: plan.scan.volume.id, sourceVolumeName: plan.scan.volume.name, mountURL: plan.scan.volume.mountURL, deviceEvidence: nil, mode: .explicit, attemptedAt: Date(), unmountResult: .notAttempted, ejectResult: .notAttempted, errorCode: nil, errorMessage: nil)
         let summary = ImportCompletionSummary(session: nil, sourceVolume: plan.scan.volume, destinationURL: nil, copiedCount: 0, skippedCount: plan.previouslyImportedCount, failedCount: plan.needsAttentionCount, metadataComplete: true, ejectAttempt: pending)
         await performEject(summary: summary, mode: .explicit)
@@ -255,6 +269,10 @@ final class ImportDashboardModel {
     }
 
     func ejectRecoverable(_ session: CopySessionRecord, reason: CopyInterruptionReason) async {
+        guard ejectionCapability.permitsExplicitEjection else {
+            recoveryEjectMessage = "Safe ejection is disabled in Stage C acceptance mode. The card remains mounted for controlled verification."
+            return
+        }
         guard await leaseChecker.activeLeaseCount() == 0, let ejector, let ejectPersistence else { return }
         guard session.sourceMountPathWasRecorded else {
             recoveryEjectMessage = "This legacy session has no trustworthy source mount path. Reinsert the matching card to recover, or remove it manually."
@@ -384,6 +402,30 @@ final class ImportDashboardModel {
     }
 
     private func performEject(summary: ImportCompletionSummary, mode: EjectRequestMode) async {
+        guard ejectionCapability.permitsAutomaticEjection else {
+            guard let session = summary.session, let ejectPersistence else { return }
+            let attempt = EjectAttemptRecord(
+                id: UUID().uuidString,
+                sessionID: session.id,
+                sourceVolumeID: summary.sourceVolume.id,
+                sourceVolumeName: summary.sourceVolume.name,
+                mountURL: summary.sourceVolume.mountURL,
+                deviceEvidence: "suppressed-by-acceptance-composition",
+                mode: mode,
+                attemptedAt: Date(),
+                unmountResult: .suppressedAcceptance,
+                ejectResult: .suppressedAcceptance,
+                errorCode: nil,
+                errorMessage: "Automatic ejection was suppressed for controlled Stage C acceptance. The card remains mounted."
+            )
+            do {
+                try await ejectPersistence.recordEjectAttempt(attempt)
+                state = .completed(replacingEject(summary, attempt))
+            } catch {
+                state = .failed("The completed import could not record acceptance ejection suppression: \(error.localizedDescription)")
+            }
+            return
+        }
         guard let ejector, let ejectPersistence else { state = .ejectFailed(summary); return }
         let leases = await leaseChecker.activeLeaseCount()
         guard summary.session == nil || (summary.session.map { automaticEjectionPolicy.allows(session: $0, activeLeases: leases) } == true) else { state = .failed("Automatic ejection is prohibited for an incomplete session or while card I/O remains active."); return }

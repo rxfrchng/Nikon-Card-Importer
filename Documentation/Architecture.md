@@ -25,22 +25,36 @@ Blocking filesystem, SQLite, ExifTool, hashing, and Disk Arbitration work is iso
 `AppRuntimePolicy` produces one explicit mode:
 
 - `production`: runs preflight, stops for explicit Start Live Card Monitoring authorization, then constructs live adapters only after all blocking checks pass;
+- `acceptance`: available only when `NIKON_IMPORTER_MODE=acceptance` is paired with the exact documented Stage C acknowledgement argument; it uses the production pipeline with isolated storage and structural ejection suppression;
 - `xctest`: constructs an inert injected dashboard and starts neither preflight nor monitoring;
 - `preview`: same live-service isolation as XCTest;
 - `fixture`: selected with `NIKON_IMPORTER_FIXTURE_MODE=1`, also isolated from live services.
 
-This boundary matters because the test target is app-hosted. Merely rendering `MainWindowView` under XCTest cannot construct a system volume provider loop, open the live database, reconcile real TEMP, or enumerate `/Volumes`.
+Partial or invalid acceptance activation fails closed before preflight or live monitoring and shows an actionable error. Acceptance is never inferred from Debug configuration, Xcode launch, directory existence, XCTest, Preview, or fixture mode. XCTest, Preview, and fixture isolation take precedence even if acceptance flags are present.
+
+This boundary matters because the test target is app-hosted. Merely rendering `MainWindowView` under XCTest cannot construct a system volume provider loop, open either live database, reconcile a real destination, or enumerate `/Volumes`.
+
+Live storage is selected once at composition:
+
+| Mode | Destination root | SQLite history | Ejection capability |
+|---|---|---|---|
+| Production | `~/Pictures/TEMP` | `~/Library/Application Support/Nikon Card Importer/ImportHistory.sqlite` | Production automatic and explicit safe ejection |
+| Stage C acceptance | `~/Pictures/NikonCardImporter-Acceptance` | `~/Library/Application Support/Nikon Card Importer Acceptance/ImportHistory.sqlite` | Automatic and explicit ejection suppressed |
+
+The roots are resolved from `FileManager.homeDirectoryForCurrentUser`; no username is embedded. Production and acceptance histories are never copied, seeded into one another, or cross-queried. Acceptance therefore evaluates an approved card independently without weakening production duplicate history.
 
 Production preflight validates:
 
 1. ExifTool exists and `-ver` succeeds.
 2. Bundled `NikonFlash.config` is readable.
-3. Existing `~/Pictures/TEMP`, or Pictures when TEMP is absent, reports writable. No probe file or dated directory is created.
-4. SQLite Application Support storage opens and migrations complete. This can create/migrate the database, but does not inspect TEMP.
+3. The active destination root, or Pictures when that root is absent, reports writable. No probe file, destination root, or dated directory is created.
+4. Only the active mode’s SQLite Application Support storage opens, migrations complete, and the probe handle closes deterministically. This can create/migrate the selected database, but does not inspect either destination tree.
 5. A Disk Arbitration session can be created. No disk object, unmount, or eject request is issued.
 6. Removable-volume privacy guidance is displayed.
 
-Failures are actionable and keep live monitoring stopped. Retry reruns preflight. Diagnostics expose only version/build, mode, prerequisite status, database path, and configured TEMP root.
+Failures are actionable and keep live monitoring stopped. Retry reruns preflight. Diagnostics expose only version/build, mode, prerequisite status, active database path, configured destination root, and ejection policy.
+
+Acceptance mode adds a persistent red `STAGE C ACCEPTANCE MODE` banner across readiness, monitoring, planning, copy, metadata, recovery, and completion. Before monitoring, a one-time confirmation states the exact scratch root, separate database, and that the card will not be ejected. Copy cannot become available until this acknowledgement has allowed monitoring and a non-empty plan has been built.
 
 ## Scan and planning
 
@@ -72,6 +86,8 @@ The successful path is Review Plan → Preparing → Copying → Processing Meta
 
 Paused, cancelled, recoverable, verification-failed, metadata-incomplete, finalization-incomplete, and active-lease states suppress automatic ejection. Empty plans offer explicit exact-volume eject without a session/folder. Legacy rows without trustworthy mount evidence are never auto-ejected.
 
+The Stage C acceptance composition never constructs a real `SafeEjector`. Its coordinator-level capability policy also rejects automatic, empty-plan, recovery, and retry ejection paths when a spy is injected. After successful transactional finalization it records `suppressedAcceptance`, presents completion with “the card remains mounted,” and makes no Disk Arbitration call. All explicit eject controls are absent in acceptance mode. Production ejection behavior is unchanged.
+
 ## Persistence and history
 
 SQLite records capture identity and completion evidence, copy sessions/attempts/checkpoints, metadata outcomes, reconciliation attention, and every eject attempt. Relaunch restores recoverable copy/metadata work and completed-eject outcomes.
@@ -82,4 +98,6 @@ TEMP reconciliation is idempotent and uses the same identity and safe NEF metada
 
 ## Safety and verification boundary
 
-Automated tests use temporary directories and injected metadata, volume, filesystem, persistence, and Disk Arbitration adapters. They must not depend on a mounted card, the user’s TEMP tree, TCC approval, or a production app launch. Live stages are deliberately separated in [LiveAcceptance.md](LiveAcceptance.md), with authorization stop points before copy and eject.
+Automated tests use temporary directories and injected metadata, volume, filesystem, persistence, and Disk Arbitration adapters. They must not depend on a mounted card, either real destination tree, TCC approval, or a production/acceptance app launch. Live stages are deliberately separated in [LiveAcceptance.md](LiveAcceptance.md), with authorization stop points before copy and eject.
+
+The auditable launcher is `Scripts/launch-stage-c-acceptance.sh`. It requires a caller-supplied `DEVELOPMENT_TEAM`, refuses a dirty source tree, prints the exact reviewed HEAD, optionally enforces a reviewer-supplied `NIKON_STAGE_C_EXPECTED_HEAD`, and performs a clean signed build in dedicated Derived Data. It strictly verifies and launches only that newly built product; arbitrary or stale app-bundle reuse is not supported. The launcher prints the active scratch root/database/ejection policy and supplies the paired activation only to that process. It stores no team identifier, credential, username, environment flag, argument, commit hash, or scheme change in the repository.

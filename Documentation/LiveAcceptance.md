@@ -40,19 +40,63 @@ Evidence: plan screenshot, card identity, counts, and representative relative pa
 
 ## Stage C — controlled copy to an approved scratch destination, without ejection
 
-Do not begin this stage with the ordinary production composition: it targets the configured Pictures/TEMP root and automatically ejects after a successful finalized import. Before Stage C is authorized, independently review and approve a dedicated acceptance composition that injects the scratch destination and suppresses automatic ejection while leaving all copy/XMP/history rules intact. If that control is not approved, Stage C remains blocked.
+Stage C uses the dedicated acceptance composition, never the ordinary production composition. It preserves the production scanner, identity planner, recoverable copy engine, Nikon metadata/XMP pipeline, validation, progress, recovery, and history semantics while changing only:
 
-1. Confirm the destination is an approved fixture/scratch location and not irreplaceable existing originals.
+- destination: `~/Pictures/NikonCardImporter-Acceptance`;
+- history: `~/Library/Application Support/Nikon Card Importer Acceptance/ImportHistory.sqlite`;
+- ejection: structurally suppressed; no real `SafeEjector` is constructed and no explicit eject control is shown.
+
+The acceptance directory is intentionally absent before the first authorized non-empty copy. Preflight checks Pictures conservatively and must not create the scratch root or a dated destination. Production TEMP and production history are not queried or reconciled by this composition.
+
+### Stage C launch and pre-copy stop
+
+The repository launcher is:
+
+```zsh
+cd "/path/to/Nikon Card Importer"
+DEVELOPMENT_TEAM="your locally configured team identifier" \
+  ./Scripts/launch-stage-c-acceptance.sh
+```
+
+The team value is supplied only to that shell invocation and must never be committed or added to the shared scheme. The launcher refuses a dirty working tree, prints the exact source HEAD, performs an `xcodebuild clean build` into its dedicated Derived Data location, strictly verifies the signature, and launches only that fresh product. It cannot accept an arbitrary or previously built app bundle.
+
+The independent reviewer may additionally pin the expected checkpoint without storing it in the repository:
+
+```zsh
+DEVELOPMENT_TEAM="your locally configured team identifier" \
+NIKON_STAGE_C_EXPECTED_HEAD="reviewer-supplied-full-commit-id" \
+  ./Scripts/launch-stage-c-acceptance.sh
+```
+
+The helper fails before building when `DEVELOPMENT_TEAM` is absent and fails before launch when the optional expected HEAD differs. It prints the built HEAD, app path, scratch root, acceptance database, and suppressed ejection policy. It does not insert or mount a card, authorize monitoring, copy, or eject.
+
+1. Launch with the helper only after the acceptance composition has passed independent review and the user has separately authorized the live Stage C run.
+2. Before inserting a card or starting monitoring, confirm the persistent red `STAGE C ACCEPTANCE MODE` banner, exact scratch root, separate database, and `Automatic ejection disabled`.
+3. Open About & Diagnostics and confirm `mode=acceptance`, the acceptance paths, and suppressed ejection policy.
+4. Select Start Live Card Monitoring only when authorized. Confirm the one-time in-app acknowledgement states:
+   - files will be copied to the acceptance scratch root;
+   - a separate acceptance database is in use;
+   - the card will not be ejected.
+5. Insert and scan only the approved card. Confirm it plans as new against the separate acceptance history and that the destination preview is beneath the acceptance root.
+
+**MANDATORY STOP BEFORE COPY. Reconfirm the approved card, scratch path, free space, automatic-eject suppression, and evidence plan. Do not select Copy without explicit Stage C live-run authorization.**
+
+### Authorized copy and metadata observation
+
+1. Confirm the destination is the approved acceptance scratch location and contains no irreplaceable originals.
 2. Include representative SDR NEF, BT.2100 HLG NEF, NEF/HIF same-basename pair, and flash/non-flash files.
 3. Start Copy and observe byte-copy progress separately from metadata progress.
-4. Confirm the approved acceptance composition reports scratch destination and automatic-eject suppression before copying. Do not improvise around the ejection policy.
+4. Confirm the scratch root/dated folder is created only after Copy begins.
 5. Confirm originals match source byte counts and SHA-256 evidence and no `.partial` remains after success.
+6. Confirm completion explicitly says automatic ejection was suppressed and the card remains mounted.
 
 Expected: transactional copy and metadata commits; completed state is not shown early. NEF/HIF pairs keep HIF-owned sidecars byte-for-byte unchanged.
 
-Rollback/recovery: if interrupted, preserve the scratch destination and database. Use Resume or metadata-only Retry as presented; do not recopy a verified NEF for metadata recovery. Do not discard until evidence is captured.
+Rollback/recovery: if interrupted, preserve the scratch destination and separate acceptance database. Use Resume or metadata-only Retry as presented; do not recopy a verified NEF for metadata recovery. Acceptance recovery screens never offer eject. Do not discard until evidence is captured.
 
-Evidence: progress/finalization screenshots, destination listing, verification checksums, recovery state if exercised, and confirmation that no eject was requested.
+Evidence: banner/diagnostics, acknowledgement, plan and destination preview, progress/finalization screenshots, destination listing, verification checksums, recovery state if exercised, completion suppression message, and confirmation that no Disk Arbitration request occurred.
+
+**STOP AFTER STAGE C. Do not begin Lightroom verification or any ejection test without the next explicit authorization.**
 
 ## Stage D — Lightroom CC/Desktop metadata verification
 

@@ -4,31 +4,142 @@ import Foundation
 
 enum AppBootstrapMode: String, Hashable, Sendable {
     case production
+    case acceptance
     case xctest
     case preview
     case fixture
 
-    var permitsLiveServices: Bool { self == .production }
+    var permitsLiveServices: Bool { self == .production || self == .acceptance }
+}
+
+enum EjectionCapabilityPolicy: String, Hashable, Sendable {
+    case automaticProduction
+    case suppressedAcceptance
+
+    var permitsAutomaticEjection: Bool { self == .automaticProduction }
+    var permitsExplicitEjection: Bool { self == .automaticProduction }
+
+    var diagnosticDescription: String {
+        switch self {
+        case .automaticProduction:
+            "Production automatic and explicit safe ejection enabled"
+        case .suppressedAcceptance:
+            "Automatic and explicit ejection suppressed for controlled acceptance"
+        }
+    }
+}
+
+struct AppStorageConfiguration: Equatable, Sendable {
+    let destinationRoot: URL
+    let databaseURL: URL
+
+    static func resolve(mode: AppBootstrapMode, homeDirectory: URL) -> AppStorageConfiguration {
+        let pictures = homeDirectory.appendingPathComponent("Pictures", isDirectory: true)
+        let applicationSupport = homeDirectory.appendingPathComponent("Library/Application Support", isDirectory: true)
+        switch mode {
+        case .acceptance:
+            return AppStorageConfiguration(
+                destinationRoot: pictures.appendingPathComponent("NikonCardImporter-Acceptance", isDirectory: true),
+                databaseURL: applicationSupport
+                    .appendingPathComponent("Nikon Card Importer Acceptance", isDirectory: true)
+                    .appendingPathComponent("ImportHistory.sqlite")
+            )
+        case .production:
+            return AppStorageConfiguration(
+                destinationRoot: pictures.appendingPathComponent("TEMP", isDirectory: true),
+                databaseURL: applicationSupport
+                    .appendingPathComponent("Nikon Card Importer", isDirectory: true)
+                    .appendingPathComponent("ImportHistory.sqlite")
+            )
+        case .xctest, .preview, .fixture:
+            return AppStorageConfiguration(
+                destinationRoot: URL(fileURLWithPath: "/private/tmp/NikonCardImporter-Isolated", isDirectory: true),
+                databaseURL: URL(fileURLWithPath: "/private/tmp/NikonCardImporter-Isolated/ImportHistory.sqlite")
+            )
+        }
+    }
+}
+
+struct AppCompositionConfiguration: Equatable, Sendable {
+    let mode: AppBootstrapMode
+    let storage: AppStorageConfiguration
+    let ejectionCapability: EjectionCapabilityPolicy
+
+    static func resolve(
+        mode: AppBootstrapMode,
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
+    ) -> AppCompositionConfiguration {
+        AppCompositionConfiguration(
+            mode: mode,
+            storage: .resolve(mode: mode, homeDirectory: homeDirectory),
+            ejectionCapability: mode == .acceptance ? .suppressedAcceptance : .automaticProduction
+        )
+    }
+}
+
+enum AppBootstrapResolution: Equatable, Sendable {
+    case ready(AppBootstrapMode)
+    case blocked(String)
+
+    var mode: AppBootstrapMode? {
+        guard case let .ready(mode) = self else { return nil }
+        return mode
+    }
 }
 
 struct AppRuntimePolicy {
-    static func mode(
+    static let acceptanceEnvironmentKey = "NIKON_IMPORTER_MODE"
+    static let acceptanceEnvironmentValue = "acceptance"
+    static let acceptanceAcknowledgementArgument = "--nikon-stage-c-ack=STAGE-C-ACCEPTANCE-COPY-TO-SCRATCH-NO-EJECT"
+
+    static func resolve(
         environment: [String: String] = ProcessInfo.processInfo.environment,
         xctestClassPresent: Bool = NSClassFromString("XCTestCase") != nil,
         testBundlePresent: Bool = Bundle.allBundles.contains(where: { $0.bundleURL.pathExtension == "xctest" }),
         arguments: [String] = ProcessInfo.processInfo.arguments
-    ) -> AppBootstrapMode {
-        if environment["NIKON_IMPORTER_FIXTURE_MODE"] == "1" { return .fixture }
+    ) -> AppBootstrapResolution {
+        if environment["NIKON_IMPORTER_FIXTURE_MODE"] == "1" { return .ready(.fixture) }
         let hasTestArgument = arguments.contains { argument in
             let value = argument.lowercased()
             return value.contains("xctest") || value.contains("testconfiguration")
         }
         if xctestClassPresent || testBundlePresent || hasTestArgument
             || ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCInjectBundleInto", "XCTestSessionIdentifier"].contains(where: { environment[$0] != nil }) {
-            return .xctest
+            return .ready(.xctest)
         }
-        if environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" { return .preview }
-        return .production
+        if environment["XCODE_RUNNING_FOR_PREVIEWS"] == "1" { return .ready(.preview) }
+
+        let requestedValue = environment[acceptanceEnvironmentKey]
+        let acceptanceRequested = requestedValue == acceptanceEnvironmentValue
+        let acknowledgementPresent = arguments.contains(acceptanceAcknowledgementArgument)
+        if acceptanceRequested || acknowledgementPresent {
+            guard acceptanceRequested, acknowledgementPresent else {
+                return .blocked(
+                    "Stage C acceptance activation is incomplete. Set \(acceptanceEnvironmentKey)=\(acceptanceEnvironmentValue) and pass the exact acknowledgement argument. Live monitoring remains disabled."
+                )
+            }
+            return .ready(.acceptance)
+        }
+        if let requestedValue, requestedValue != "production" {
+            return .blocked(
+                "Unknown \(acceptanceEnvironmentKey) value “\(requestedValue)”. Use production or the documented paired Stage C acceptance activation. Live monitoring remains disabled."
+            )
+        }
+        return .ready(.production)
+    }
+
+    static func mode(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        xctestClassPresent: Bool = NSClassFromString("XCTestCase") != nil,
+        testBundlePresent: Bool = Bundle.allBundles.contains(where: { $0.bundleURL.pathExtension == "xctest" }),
+        arguments: [String] = ProcessInfo.processInfo.arguments
+    ) -> AppBootstrapMode {
+        resolve(
+            environment: environment,
+            xctestClassPresent: xctestClassPresent,
+            testBundlePresent: testBundlePresent,
+            arguments: arguments
+        ).mode ?? .fixture
     }
 
     static func shouldStartLiveMonitoring(
@@ -46,6 +157,10 @@ struct AppRuntimePolicy {
     static func currentMode() -> AppBootstrapMode {
         mode()
     }
+
+    static func currentResolution() -> AppBootstrapResolution {
+        resolve()
+    }
 }
 
 struct AppCompositionPolicy {
@@ -55,6 +170,30 @@ struct AppCompositionPolicy {
         liveMonitoringAuthorized: Bool
     ) -> Bool {
         mode.permitsLiveServices && preflightPassed && liveMonitoringAuthorized
+    }
+}
+
+struct AcceptanceUIPolicy: Equatable, Sendable {
+    static func requiresMonitoringAcknowledgement(mode: AppBootstrapMode) -> Bool {
+        mode == .acceptance
+    }
+
+    static func canAuthorizeMonitoring(mode: AppBootstrapMode, acknowledged: Bool) -> Bool {
+        mode != .acceptance || acknowledged
+    }
+
+    static func showsExplicitEject(mode: AppBootstrapMode) -> Bool {
+        mode != .acceptance
+    }
+
+    static func banner(configuration: AppCompositionConfiguration) -> String? {
+        guard configuration.mode == .acceptance else { return nil }
+        return """
+        STAGE C ACCEPTANCE MODE
+        Scratch root: \(configuration.storage.destinationRoot.path)
+        Separate database: \(configuration.storage.databaseURL.path)
+        Automatic ejection disabled
+        """
     }
 }
 
@@ -175,26 +314,40 @@ actor ReleasePreflightService: ReleasePreflightChecking {
     private let inspector: any ReleaseEnvironmentInspecting
     private let databaseURL: URL
     private let tempRootURL: URL
+    private let destinationTitle: String
 
-    init(inspector: any ReleaseEnvironmentInspecting, databaseURL: URL, tempRootURL: URL) {
+    init(
+        inspector: any ReleaseEnvironmentInspecting,
+        databaseURL: URL,
+        tempRootURL: URL,
+        destinationTitle: String = "Pictures/TEMP destination"
+    ) {
         self.inspector = inspector
         self.databaseURL = databaseURL
         self.tempRootURL = tempRootURL
+        self.destinationTitle = destinationTitle
     }
 
     static func live(fileManager: FileManager = .default) -> ReleasePreflightService {
-        let pictures = fileManager.urls(for: .picturesDirectory, in: .userDomainMask).first
-            ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Pictures", isDirectory: true)
-        let tempRoot = pictures.appendingPathComponent("TEMP", isDirectory: true)
-        let support = fileManager.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-            ?? fileManager.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-        let database = support
-            .appendingPathComponent("Nikon Card Importer", isDirectory: true)
-            .appendingPathComponent("ImportHistory.sqlite")
+        live(configuration: .resolve(mode: .production, homeDirectory: fileManager.homeDirectoryForCurrentUser), fileManager: fileManager)
+    }
+
+    static func live(
+        configuration: AppCompositionConfiguration,
+        fileManager: FileManager = .default
+    ) -> ReleasePreflightService {
+        let destination = configuration.storage.destinationRoot
+        let database = configuration.storage.databaseURL
         return ReleasePreflightService(
-            inspector: SystemReleaseEnvironmentInspector(databaseURL: database, tempRootURL: tempRoot),
+            inspector: SystemReleaseEnvironmentInspector(
+                databaseURL: database,
+                tempRootURL: destination
+            ),
             databaseURL: database,
-            tempRootURL: tempRoot
+            tempRootURL: destination,
+            destinationTitle: configuration.mode == .acceptance
+                ? "Stage C acceptance scratch destination"
+                : "Pictures/TEMP destination"
         )
     }
 
@@ -210,7 +363,7 @@ actor ReleasePreflightService: ReleasePreflightChecking {
             checks: [
                 check(.exifTool, "ExifTool", tool, "Install ExifTool in /usr/local/bin or /opt/homebrew/bin, then retry."),
                 check(.nikonConfiguration, "Nikon flash configuration", config, "Rebuild the app with NikonFlash.config in the Resources phase."),
-                check(.tempDestination, "Pictures/TEMP destination", destination, "Make Pictures writable or choose an account with access, then retry."),
+                check(.tempDestination, destinationTitle, destination, "Make Pictures writable or choose an account with access, then retry."),
                 check(.database, "Import history database", history, "Check Application Support permissions and available disk space, then retry."),
                 check(.diskArbitration, "Disk Arbitration", disk, "Restart macOS if Disk Arbitration is unavailable. No disk operation was attempted."),
                 PreflightCheck(
@@ -337,8 +490,14 @@ struct AppDiagnostics: Equatable, Sendable {
     let databaseLocation: String
     let tempRoot: String
     let mode: AppBootstrapMode
+    let ejectionPolicy: String
 
-    init(bundle: Bundle = .main, report: PreflightReport?, mode: AppBootstrapMode) {
+    init(
+        bundle: Bundle = .main,
+        report: PreflightReport?,
+        mode: AppBootstrapMode,
+        ejectionCapability: EjectionCapabilityPolicy? = nil
+    ) {
         version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Not available"
         build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "Not available"
         exifTool = report?.exifToolVersion.map { "Available (version \($0))" } ?? "Not checked or unavailable"
@@ -346,6 +505,7 @@ struct AppDiagnostics: Equatable, Sendable {
         databaseLocation = report?.databaseURL.path ?? "Not available"
         tempRoot = report?.tempRootURL.path ?? "Not available"
         self.mode = mode
+        self.ejectionPolicy = (ejectionCapability ?? (mode == .acceptance ? .suppressedAcceptance : .automaticProduction)).diagnosticDescription
     }
 
     var copyText: String {
@@ -355,7 +515,8 @@ struct AppDiagnostics: Equatable, Sendable {
         ExifTool: \(exifTool)
         NikonFlash.config: \(configuration)
         Database: \(databaseLocation)
-        TEMP root: \(tempRoot)
+        Destination root: \(tempRoot)
+        Ejection policy: \(ejectionPolicy)
         """
     }
 }
