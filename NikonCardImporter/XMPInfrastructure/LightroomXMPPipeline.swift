@@ -295,6 +295,33 @@ actor LightroomXMPWriter {
 
 enum MetadataRunResult: Sendable { case completed(CopySessionRecord), recoverable(CopySessionRecord, MetadataOutcome) }
 
+struct ReconciledNEFValidator: Sendable {
+    private let resolver = NEFSidecarResolver()
+    func validate(nefURL: URL, metadata: NikonMetadata) throws -> URL {
+        let resolution = try resolver.resolve(nefURL: nefURL)
+        guard resolution.baseline == .existingSidecar,
+              try resolver.owner(of: resolution.targetURL) == "NEF" else {
+            throw MetadataPipelineError(stage: .validation, message: "NEF has no declared NEF-owned sidecar.")
+        }
+        let document = try XMLDocument(data: Data(contentsOf: resolution.targetURL))
+        func value(_ local: String, namespace: String) throws -> String? {
+            try document.nodes(forXPath: "//@*[local-name()='\(local)'] | //*[local-name()='\(local)']").first(where: { $0.uri == namespace })?.stringValue
+        }
+        guard try value("Label", namespace: "http://ns.adobe.com/xap/1.0/") == "Purple",
+              try value("LabelColor", namespace: "http://ns.adobe.com/photoshop/1.0/")?.lowercased() == "purple",
+              try value("SidecarForExtension", namespace: "http://ns.adobe.com/photoshop/1.0/") == "NEF" else {
+            throw MetadataPipelineError(stage: .validation, message: "NEF sidecar is not metadata-complete.")
+        }
+        if metadata.colorSpace?.caseInsensitiveCompare("BT.2100") == .orderedSame {
+            guard try value("IsMergedHDR", namespace: "http://ns.adobe.com/exif/1.0/aux/") == "True",
+                  try value("HDREditMode", namespace: "http://ns.adobe.com/camera-raw-settings/1.0/") == "1" else {
+                throw MetadataPipelineError(stage: .validation, message: "HLG NEF sidecar is missing Lightroom HDR activation.")
+            }
+        }
+        return resolution.targetURL
+    }
+}
+
 actor NEFMetadataPipeline {
     private let reader: any NikonMetadataReading
     private let writer: LightroomXMPWriter

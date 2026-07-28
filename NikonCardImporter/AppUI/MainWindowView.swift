@@ -3,6 +3,8 @@ import SwiftUI
 struct MainWindowView: View {
     @State private var model = ImportDashboardModel.live()
     @State private var pendingDiscard: CopySessionRecord?
+    @State private var pendingHistoryForget = false
+    @State private var historySelection: Set<String> = []
 
     var body: some View {
         NavigationStack {
@@ -20,18 +22,30 @@ struct MainWindowView: View {
                     progressView(title: "Scanning \(volume.name)", detail: "Reading file identity and Nikon metadata")
                 case let .preview(plan):
                     planPreview(plan)
+                case .preparing:
+                    progressView(title: "Preparing import", detail: "Creating the transactional session and destination")
                 case let .copying(progress):
                     copyProgress(progress)
                 case let .processingMetadata(progress):
                     metadataProgress(progress)
+                case let .finalizing(session):
+                    progressView(title: "Finalizing import", detail: "Committing session \(session.id) before safe ejection")
+                case let .ejecting(volume):
+                    progressView(title: "Safely ejecting \(volume.name)", detail: "Unmounting exact card identity \(volume.id), then ejecting")
+                case let .ejectFailed(summary):
+                    ejectFailureView(summary)
+                case let .legacyEjectUnavailable(session):
+                    legacyEjectUnavailableView(session)
                 case let .paused(session, reason):
                     recoveryView(session: session, reason: reason, paused: true)
                 case let .recoverable(session, reason):
                     recoveryView(session: session, reason: reason, paused: false)
                 case let .metadataRecoverable(session, outcome):
                     metadataRecoveryView(session: session, outcome: outcome)
-                case let .completed(session):
-                    completionView(session)
+                case let .completed(summary):
+                    completionView(summary)
+                case let .historyNeedsAttention(issues):
+                    historyAttentionView(issues)
                 case let .failed(message):
                     ContentUnavailableView(
                         "Unable to prepare import plan",
@@ -47,10 +61,16 @@ struct MainWindowView: View {
                         Task { await model.rescan() }
                     }
                 }
+                ToolbarItem {
+                    Button("History", systemImage: "clock.arrow.circlepath") { Task { await model.openHistory() } }
+                }
             }
         }
         .frame(minWidth: 820, minHeight: 560)
-        .task { await model.monitorCards() }
+        .task {
+            guard AppRuntimePolicy.shouldStartLiveMonitoring() else { return }
+            await model.monitorCards()
+        }
         .confirmationDialog("Discard partial import?", isPresented: Binding(get: { pendingDiscard != nil }, set: { if !$0 { pendingDiscard = nil } }), titleVisibility: .visible) {
             Button("Discard Partial Import", role: .destructive) {
                 if let session = pendingDiscard { Task { await model.discardPartialSession(session) } }
@@ -58,6 +78,11 @@ struct MainWindowView: View {
             }
             Button("Keep for Recovery", role: .cancel) { pendingDiscard = nil }
         } message: { Text("This deletes only this session’s partial files and checkpoints. Verified originals are retained.") }
+        .sheet(isPresented: Binding(get: { model.isShowingHistory }, set: { if !$0 { model.closeHistory() } })) { historyView }
+        .confirmationDialog("Forget selected history?", isPresented: $pendingHistoryForget, titleVisibility: .visible) {
+            Button("Forget Selected History", role: .destructive) { Task { await model.forgetHistory(historySelection); historySelection.removeAll() } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Only database history and duplicate eligibility are removed. Originals, sidecars, TEMP folders, and card files are never deleted.") }
     }
 
     private func progressView(title: String, detail: String) -> some View {
@@ -93,6 +118,9 @@ struct MainWindowView: View {
                     Button("Copy") { Task { await model.startCopy() } }
                         .buttonStyle(.borderedProminent)
                         .disabled(plan.copyItems.isEmpty || !model.hasSufficientSpace)
+                    if plan.copyItems.isEmpty {
+                        Button("Eject Card") { Task { await model.ejectEmptyPlan() } }.buttonStyle(.bordered)
+                    }
                 }
 
                 LazyVStack(spacing: 0) {
@@ -242,7 +270,9 @@ struct MainWindowView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(!model.canResume(session))
                 Button("Discard Partial Import", role: .destructive) { pendingDiscard = session }
+                Button("Safely Eject Card") { Task { await model.ejectRecoverable(session, reason: reason) } }
             }
+            if let message = model.recoveryEjectMessage { Text(message).font(.caption).foregroundStyle(.secondary) }
         }.padding(32).frame(maxWidth: 680)
     }
 
@@ -270,11 +300,116 @@ struct MainWindowView: View {
         }.padding(32).frame(maxWidth: 680)
     }
 
-    private func completionView(_ session: CopySessionRecord) -> some View {
-        ContentUnavailableView(
-            "Import complete",
-            systemImage: "checkmark.circle",
-            description: Text(session.destinationURL.path)
-        )
+    private func ejectFailureView(_ summary: ImportCompletionSummary) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Import complete; card was not ejected", systemImage: "externaldrive.badge.exclamationmark").font(.title2.weight(.semibold))
+            Text(summary.ejectAttempt.errorMessage ?? "The card could not be safely ejected.")
+            Text("Completed import history remains committed.").foregroundStyle(.secondary)
+            HStack {
+                Button("Retry Eject") { Task { await model.retryEject(summary) } }.buttonStyle(.borderedProminent)
+                Button("Finish Without Ejecting") { Task { await model.finishWithoutEjecting(summary) } }
+            }
+        }.padding(32).frame(maxWidth: 720)
+    }
+
+    private func legacyEjectUnavailableView(_ session: CopySessionRecord) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Import complete; automatic eject unavailable", systemImage: "externaldrive.badge.questionmark").font(.title2.weight(.semibold))
+            Text("This session predates source mount-path auditing. Nikon Card Importer will not guess a device or eject any mounted volume.")
+            Text("Card identity: \(session.sourceVolumeID)").font(.caption).textSelection(.enabled)
+            Text("Remove the card manually when Finder reports that it is no longer in use.").foregroundStyle(.secondary)
+            Button("Dismiss / Scan Again") { model.dismissCompletion() }.buttonStyle(.borderedProminent)
+        }.padding(32).frame(maxWidth: 720)
+    }
+
+    private func completionView(_ summary: ImportCompletionSummary) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Import complete", systemImage: "checkmark.circle.fill").font(.title2.weight(.semibold)).foregroundStyle(.green)
+            Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
+                GridRow { Text("Copied/new"); Text(summary.copiedCount.formatted()) }
+                GridRow { Text("Skipped/previous"); Text(summary.skippedCount.formatted()) }
+                GridRow { Text("Failed"); Text(summary.failedCount.formatted()) }
+                GridRow { Text("NEF metadata"); Text(summary.metadataComplete ? "Complete" : "Incomplete") }
+                GridRow { Text("Eject result"); Text(summary.ejectAttempt.ejectResult.rawValue) }
+            }
+            if let destination = summary.destinationURL {
+                Text(destination.path).font(.caption).textSelection(.enabled)
+                Button("Reveal Destination") { NSWorkspace.shared.activateFileViewerSelecting([destination]) }
+            }
+            Text("The staged files can now be imported into Adobe Lightroom CC/Desktop and synchronized to the cloud.").foregroundStyle(.secondary)
+            Button("Dismiss / Scan Again") { model.dismissCompletion() }.buttonStyle(.borderedProminent)
+        }.padding(32).frame(maxWidth: 720)
+    }
+
+    private func historyAttentionView(_ issues: [ReconciliationIssue]) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("History Needs Attention", systemImage: "exclamationmark.triangle").font(.title2.weight(.semibold))
+            Text("\(issues.count) TEMP item(s) were not accepted as duplicate-eligible.")
+            ForEach(issues.prefix(8)) { issue in VStack(alignment: .leading) { Text(issue.fileURL.lastPathComponent); Text(issue.message).font(.caption).foregroundStyle(.secondary) } }
+            HStack { Button("Retry Reconciliation") { Task { await model.reconcileHistory() } }.buttonStyle(.borderedProminent); Button("Defer") { model.deferHistoryIssues() } }
+        }.padding(32).frame(maxWidth: 760)
+    }
+
+    private var historyView: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                HStack {
+                    TextField("Search history", text: Binding(get: { model.historySearch }, set: { value in Task { await model.updateHistory(search: value, filter: model.historyFilter) } }))
+                    Picker("Filter", selection: Binding(get: { model.historyFilter }, set: { value in Task { await model.updateHistory(search: model.historySearch, filter: value) } })) {
+                        ForEach(HistoryFilter.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
+                    }.frame(width: 180)
+                }
+                if let message = model.historyMessage { Text(message).font(.caption).foregroundStyle(.secondary) }
+                List(model.historyRecords, selection: $historySelection) { record in
+                    let evidence = HistoryEvidencePresentation(record: record)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack { Text("\(record.fileType) • \(record.cameraSerial ?? "No serial")"); Spacer(); Text(record.completionState) }
+                        Text("Shutter \(record.shutterCount.map(String.init) ?? "—") • \(record.byteCount.formatted()) bytes • \(record.identityMethod)").font(.caption)
+                        Text("Capture: \(evidence.captureTimestamp) • Subseconds: \(evidence.captureSubseconds)").font(.caption2)
+                        Text("Checksum: \(evidence.checksum)").font(.caption2).textSelection(.enabled)
+                        Text("Session: \(evidence.sessionID) • Copy Again audit: \(evidence.copyAgainAudit)").font(.caption2)
+                        Text("Source: \(evidence.sourcePath)").font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                        Text("Destination: \(evidence.destinationPath)").font(.caption2).foregroundStyle(.secondary).textSelection(.enabled)
+                        if let metadata = record.metadataOutcome { Text("Metadata: \(metadata.status.rawValue) • \(metadata.sidecarURL?.path ?? "no sidecar")").font(.caption2) }
+                        if let eject = record.ejectAttempt { Text("Eject: \(eject.ejectResult.rawValue)").font(.caption2) }
+                    }.tag(record.id)
+                }
+                HStack {
+                    Button("Reconcile TEMP") { Task { await model.reconcileHistory() } }
+                    Spacer()
+                    Button("Forget Selected History", role: .destructive) { pendingHistoryForget = true }.disabled(historySelection.isEmpty)
+                }
+            }.padding().navigationTitle("Import History").toolbar { Button("Done") { model.closeHistory() } }
+        }.frame(minWidth: 900, minHeight: 600)
+    }
+}
+
+struct AppRuntimePolicy {
+    static func shouldStartLiveMonitoring(
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        xctestClassPresent: Bool = NSClassFromString("XCTestCase") != nil
+    ) -> Bool {
+        let testEnvironmentKeys = ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCInjectBundleInto"]
+        return !xctestClassPresent && !testEnvironmentKeys.contains(where: { environment[$0] != nil })
+    }
+}
+
+struct HistoryEvidencePresentation: Equatable {
+    let captureTimestamp: String
+    let captureSubseconds: String
+    let checksum: String
+    let sessionID: String
+    let copyAgainAudit: String
+    let sourcePath: String
+    let destinationPath: String
+
+    init(record: HistoryRecord) {
+        captureTimestamp = record.captureTimestamp?.isEmpty == false ? record.captureTimestamp! : "Not available"
+        captureSubseconds = record.captureSubseconds.isEmpty ? "Not available" : record.captureSubseconds
+        checksum = record.checksum?.isEmpty == false ? record.checksum! : "Not available"
+        sessionID = record.sessionID?.isEmpty == false ? record.sessionID! : "Not available"
+        copyAgainAudit = record.copyAgain ? "Yes — deliberate reimport" : "No"
+        sourcePath = record.sourcePath?.isEmpty == false ? record.sourcePath! : "Not available"
+        destinationPath = record.destinationPath?.isEmpty == false ? record.destinationPath! : "Not available"
     }
 }

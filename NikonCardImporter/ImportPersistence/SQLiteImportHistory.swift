@@ -52,6 +52,9 @@ actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
                 completed_at REAL NOT NULL
             );
             """)
+        try Self.ensureColumn(handle, table: "capture_assets", column: "identity_method", definition: "TEXT NOT NULL DEFAULT 'primary'")
+        try Self.ensureColumn(handle, table: "capture_assets", column: "seeded", definition: "INTEGER NOT NULL DEFAULT 0")
+        try Self.ensureColumn(handle, table: "capture_assets", column: "history_visible", definition: "INTEGER NOT NULL DEFAULT 1")
         try Self.execute(handle, sql: """
             CREATE UNIQUE INDEX IF NOT EXISTS capture_assets_primary_identity
             ON capture_assets(camera_serial, shutter_count, file_type)
@@ -61,6 +64,22 @@ actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
             CREATE INDEX IF NOT EXISTS capture_assets_fallback_candidates
             ON capture_assets(capture_timestamp, capture_subseconds, file_type, byte_count)
             WHERE completion_state = 'complete';
+            """)
+        try Self.execute(handle, sql: """
+            DELETE FROM capture_assets
+            WHERE id NOT IN (
+                SELECT MIN(id) FROM capture_assets
+                WHERE camera_serial IS NULL AND shutter_count IS NULL
+                  AND capture_timestamp IS NOT NULL AND sha256 IS NOT NULL
+                GROUP BY capture_timestamp, capture_subseconds, file_type, byte_count, sha256, completion_state
+            )
+              AND camera_serial IS NULL AND shutter_count IS NULL
+              AND capture_timestamp IS NOT NULL AND sha256 IS NOT NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS capture_assets_fallback_identity
+            ON capture_assets(capture_timestamp, capture_subseconds, file_type, byte_count, sha256)
+            WHERE camera_serial IS NULL AND shutter_count IS NULL
+              AND capture_timestamp IS NOT NULL AND sha256 IS NOT NULL
+              AND completion_state = 'complete';
             """)
         try Self.execute(handle, sql: """
             CREATE TABLE IF NOT EXISTS import_sessions (
@@ -94,6 +113,22 @@ actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
                 hlg_evidence TEXT, flash_metadata_written INTEGER NOT NULL DEFAULT 0,
                 validation_summary TEXT, exiftool_version TEXT, config_version TEXT,
                 failure_stage TEXT, last_error TEXT, completed_at REAL
+            );
+            """)
+        try Self.ensureColumn(handle, table: "import_sessions", column: "source_mount_path", definition: "TEXT NOT NULL DEFAULT ''")
+        try Self.ensureColumn(handle, table: "import_sessions", column: "finalized_at", definition: "REAL")
+        try Self.ensureColumn(handle, table: "import_attempts", column: "history_visible", definition: "INTEGER NOT NULL DEFAULT 1")
+        try Self.execute(handle, sql: """
+            CREATE TABLE IF NOT EXISTS eject_attempts (
+                id TEXT PRIMARY KEY, session_id TEXT REFERENCES import_sessions(id) ON DELETE SET NULL,
+                source_volume_id TEXT NOT NULL, source_volume_name TEXT NOT NULL, mount_path TEXT NOT NULL,
+                device_evidence TEXT, requested_mode TEXT NOT NULL, attempted_at REAL NOT NULL,
+                unmount_result TEXT NOT NULL, eject_result TEXT NOT NULL, error_code TEXT, error_message TEXT
+            );
+            CREATE INDEX IF NOT EXISTS eject_attempts_session_time ON eject_attempts(session_id, attempted_at DESC);
+            CREATE TABLE IF NOT EXISTS reconciliation_issues (
+                id TEXT PRIMARY KEY, file_path TEXT NOT NULL UNIQUE, message TEXT NOT NULL,
+                resolved INTEGER NOT NULL DEFAULT 0, discovered_at REAL NOT NULL
             );
             """)
     }
@@ -167,8 +202,8 @@ actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
         let statement = try prepare("""
             INSERT OR IGNORE INTO capture_assets (
                 camera_serial, shutter_count, file_type, capture_timestamp,
-                capture_subseconds, byte_count, sha256, completion_state, completed_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'complete', ?);
+                capture_subseconds, byte_count, sha256, completion_state, completed_at, identity_method
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'complete', ?, ?);
             """)
         defer { sqlite3_finalize(statement) }
 
@@ -184,6 +219,7 @@ actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
         sqlite3_bind_int64(statement, 6, asset.fallbackKey?.byteCount ?? 0)
         bindOptional(asset.sha256, to: 7, in: statement)
         sqlite3_bind_double(statement, 8, Date().timeIntervalSince1970)
+        bind(asset.primaryIdentity == nil ? "checksumConfirmed" : "primary", to: 9, in: statement)
         guard sqlite3_step(statement) == SQLITE_DONE else { throw currentError() }
     }
 
@@ -217,5 +253,17 @@ actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
         guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
             throw ImportHistoryError.statement(String(cString: sqlite3_errmsg(database)))
         }
+    }
+
+    private static func ensureColumn(_ database: OpaquePointer, table: String, column: String, definition: String) throws {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, "PRAGMA table_info(\(table));", -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw ImportHistoryError.statement(String(cString: sqlite3_errmsg(database)))
+        }
+        defer { sqlite3_finalize(statement) }
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let name = sqlite3_column_text(statement, 1), String(cString: name) == column { return }
+        }
+        try execute(database, sql: "ALTER TABLE \(table) ADD COLUMN \(column) \(definition);")
     }
 }

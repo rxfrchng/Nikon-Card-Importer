@@ -16,7 +16,7 @@ extension SQLiteImportHistory: MetadataStatePersisting {
             let attempt = try prepare("UPDATE import_attempts SET status='complete', last_error=NULL WHERE id=? AND status='metadataProcessing';")
             defer { sqlite3_finalize(attempt) }; bind(outcome.attemptID, to: 1, in: attempt)
             guard sqlite3_step(attempt) == SQLITE_DONE, sqlite3_changes(database) == 1 else { throw currentError() }
-            let asset = try prepare("INSERT OR IGNORE INTO capture_assets (camera_serial, shutter_count, file_type, capture_timestamp, capture_subseconds, byte_count, sha256, completion_state, completed_at) SELECT camera_serial, shutter_count, file_type, capture_timestamp, capture_subseconds, expected_bytes, ?, 'complete', ? FROM import_attempts WHERE id=?;")
+            let asset = try prepare("INSERT OR IGNORE INTO capture_assets (camera_serial, shutter_count, file_type, capture_timestamp, capture_subseconds, byte_count, sha256, completion_state, completed_at, identity_method) SELECT camera_serial, shutter_count, file_type, capture_timestamp, capture_subseconds, expected_bytes, ?, 'complete', ?, CASE WHEN camera_serial IS NOT NULL AND shutter_count IS NOT NULL THEN 'primary' ELSE 'checksumConfirmed' END FROM import_attempts WHERE id=?;")
             defer { sqlite3_finalize(asset) }; bind(checksum, to: 1, in: asset); sqlite3_bind_double(asset, 2, Date().timeIntervalSince1970); bind(outcome.attemptID, to: 3, in: asset)
             guard sqlite3_step(asset) == SQLITE_DONE else { throw currentError() }
             try Self.execute(database, sql: "COMMIT;")

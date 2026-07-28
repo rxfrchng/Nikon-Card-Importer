@@ -9,15 +9,16 @@ extension SQLiteImportHistory: CopyStatePersisting {
         let sessionID = UUID().uuidString
         try Self.execute(database, sql: "BEGIN IMMEDIATE TRANSACTION;")
         do {
-            let session = try prepare("INSERT INTO import_sessions (id, source_volume_id, source_volume_name, destination_path, status, planned_bytes, skipped_files, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);")
+            let session = try prepare("INSERT INTO import_sessions (id, source_volume_id, source_volume_name, source_mount_path, destination_path, status, planned_bytes, skipped_files, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);")
             bind(sessionID, to: 1, in: session)
             bind(plan.scan.volume.id, to: 2, in: session)
             bind(plan.scan.volume.name, to: 3, in: session)
-            bind(destination.path, to: 4, in: session)
-            bind(ImportSessionStatus.copying.rawValue, to: 5, in: session)
-            sqlite3_bind_int64(session, 6, plan.copyItems.reduce(0) { $0 + $1.file.byteCount })
-            sqlite3_bind_int(session, 7, Int32(plan.previouslyImportedCount + plan.needsAttentionCount))
-            sqlite3_bind_double(session, 8, Date().timeIntervalSince1970)
+            bind(plan.scan.volume.mountURL.standardizedFileURL.path, to: 4, in: session)
+            bind(destination.path, to: 5, in: session)
+            bind(ImportSessionStatus.copying.rawValue, to: 6, in: session)
+            sqlite3_bind_int64(session, 7, plan.copyItems.reduce(0) { $0 + $1.file.byteCount })
+            sqlite3_bind_int(session, 8, Int32(plan.previouslyImportedCount + plan.needsAttentionCount))
+            sqlite3_bind_double(session, 9, Date().timeIntervalSince1970)
             guard sqlite3_step(session) == SQLITE_DONE else { throw currentError() }
             sqlite3_finalize(session)
 
@@ -55,13 +56,15 @@ extension SQLiteImportHistory: CopyStatePersisting {
     }
 
     func loadSession(id: String) throws -> CopySessionRecord? {
-        let sessionStatement = try prepare("SELECT source_volume_id, destination_path, status, skipped_files FROM import_sessions WHERE id = ?;")
+        let sessionStatement = try prepare("SELECT source_volume_id, source_volume_name, source_mount_path, destination_path, status, skipped_files, finalized_at FROM import_sessions WHERE id = ?;")
         defer { sqlite3_finalize(sessionStatement) }
         bind(id, to: 1, in: sessionStatement)
         guard sqlite3_step(sessionStatement) == SQLITE_ROW,
               let volumeID = text(at: 0, in: sessionStatement),
-              let destination = text(at: 1, in: sessionStatement),
-              let statusText = text(at: 2, in: sessionStatement),
+              let volumeName = text(at: 1, in: sessionStatement),
+              let mountPath = text(at: 2, in: sessionStatement),
+              let destination = text(at: 3, in: sessionStatement),
+              let statusText = text(at: 4, in: sessionStatement),
               let status = ImportSessionStatus(rawValue: statusText) else { return nil }
 
         let attemptsStatement = try prepare("SELECT id, source_path, relative_path, destination_path, partial_path, expected_bytes, file_type, camera_serial, shutter_count, capture_timestamp, capture_subseconds, copy_again, status, copied_bytes, final_sha256, last_error FROM import_attempts WHERE session_id = ? ORDER BY relative_path;")
@@ -80,7 +83,8 @@ extension SQLiteImportHistory: CopyStatePersisting {
             let item = PlannedImportItem(file: file, disposition: sqlite3_column_int(attemptsStatement, 11) != 0 ? .copyAgain : .new, attentionReason: nil)
             attempts.append(CopyAttemptRecord(id: attemptID, sessionID: id, item: item, destinationURL: URL(fileURLWithPath: destinationPath), partialURL: URL(fileURLWithPath: partial), status: attemptStatus, copiedBytes: sqlite3_column_int64(attemptsStatement, 13), finalSHA256: text(at: 14, in: attemptsStatement), lastError: text(at: 15, in: attemptsStatement).flatMap(CopyInterruptionReason.init(rawValue:))))
         }
-        return CopySessionRecord(id: id, sourceVolumeID: volumeID, destinationURL: URL(fileURLWithPath: destination), status: status, skippedFiles: Int(sqlite3_column_int(sessionStatement, 3)), attempts: attempts)
+        let finalizedAt = sqlite3_column_type(sessionStatement, 6) == SQLITE_NULL ? nil : Date(timeIntervalSince1970: sqlite3_column_double(sessionStatement, 6))
+        return CopySessionRecord(id: id, sourceVolumeID: volumeID, sourceVolumeName: volumeName, sourceMountURL: URL(fileURLWithPath: mountPath.isEmpty ? "/" : mountPath), sourceMountPathWasRecorded: !mountPath.isEmpty, destinationURL: URL(fileURLWithPath: destination), status: status, finalizedAt: finalizedAt, skippedFiles: Int(sqlite3_column_int(sessionStatement, 5)), attempts: attempts)
     }
 
     func loadRecoverableSessions() throws -> [CopySessionRecord] {
@@ -130,7 +134,7 @@ extension SQLiteImportHistory: CopyStatePersisting {
             guard sqlite3_step(update) == SQLITE_DONE else { throw currentError() }
             sqlite3_finalize(update)
             if status == .complete {
-                try Self.execute(database, sql: "INSERT OR IGNORE INTO capture_assets (camera_serial, shutter_count, file_type, capture_timestamp, capture_subseconds, byte_count, sha256, completion_state, completed_at) SELECT camera_serial, shutter_count, file_type, capture_timestamp, capture_subseconds, expected_bytes, final_sha256, 'complete', strftime('%s','now') FROM import_attempts WHERE id='\(id.replacingOccurrences(of: "'", with: "''"))';")
+                try Self.execute(database, sql: "INSERT OR IGNORE INTO capture_assets (camera_serial, shutter_count, file_type, capture_timestamp, capture_subseconds, byte_count, sha256, completion_state, completed_at, identity_method) SELECT camera_serial, shutter_count, file_type, capture_timestamp, capture_subseconds, expected_bytes, final_sha256, 'complete', strftime('%s','now'), CASE WHEN camera_serial IS NOT NULL AND shutter_count IS NOT NULL THEN 'primary' ELSE 'checksumConfirmed' END FROM import_attempts WHERE id='\(id.replacingOccurrences(of: "'", with: "''"))';")
             }
             try Self.execute(database, sql: "COMMIT;")
         } catch { try? Self.execute(database, sql: "ROLLBACK;"); throw error }

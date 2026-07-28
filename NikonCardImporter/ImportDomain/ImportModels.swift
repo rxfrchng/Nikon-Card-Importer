@@ -255,8 +255,12 @@ struct CopyAttemptRecord: Identifiable, Hashable, Sendable {
 struct CopySessionRecord: Identifiable, Hashable, Sendable {
     let id: String
     let sourceVolumeID: String
+    let sourceVolumeName: String
+    let sourceMountURL: URL
+    let sourceMountPathWasRecorded: Bool
     let destinationURL: URL
     let status: ImportSessionStatus
+    let finalizedAt: Date?
     let skippedFiles: Int
     let attempts: [CopyAttemptRecord]
 }
