@@ -324,6 +324,68 @@ struct Milestone4ReconciliationTests {
         #expect(model.historyMessage == "Reconciled 1 assets; 0 need attention.")
         #expect(model.historyRecords.count == 1)
     }
+
+    @Test @MainActor
+    func successfulReconciliationClearsStaleHistoryAttentionState() async throws {
+        let root = try m4Temp(); defer { try? FileManager.default.removeItem(at: root) }
+        let tempRoot = root.appendingPathComponent("TEMP", isDirectory: true)
+        let folder = tempRoot.appendingPathComponent("one", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("one.JPG")
+        try Data("fixture".utf8).write(to: file)
+        let history = try SQLiteImportHistory(databaseURL: root.appendingPathComponent("history.sqlite"))
+        let metadata = M4Metadata(values: [file.standardizedFileURL: m4Metadata(type: "JPG", shutter: 75)])
+        let stale = ReconciliationIssue(id: "stale", fileURL: root.appendingPathComponent("stale.NEF"), message: "Stale issue")
+        let model = ImportDashboardModel(
+            monitor: CardMonitor(provider: M4Volumes([])),
+            scanner: CardScanner(metadataReader: metadata),
+            planner: ImportPlanner(history: history, destinationRoot: tempRoot),
+            seeder: HistorySeeder(history: history, metadataReader: metadata),
+            tempRoot: tempRoot,
+            historyManager: history,
+            capacityChecker: M4Capacity(),
+            initialState: .historyNeedsAttention([stale])
+        )
+
+        await model.reconcileHistory()
+
+        #expect(model.state == .waitingForCard)
+        #expect(model.historyMessage == "Reconciled 1 assets; 0 need attention.")
+    }
+
+    @Test @MainActor
+    func successfulReconciliationReplacesStaleAttentionWithCurrentIssues() async throws {
+        let root = try m4Temp(); defer { try? FileManager.default.removeItem(at: root) }
+        let tempRoot = root.appendingPathComponent("TEMP", isDirectory: true)
+        let folder = tempRoot.appendingPathComponent("one", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("unresolved.NEF")
+        try Data("fixture".utf8).write(to: file)
+        let history = try SQLiteImportHistory(databaseURL: root.appendingPathComponent("history.sqlite"))
+        let metadata = M4Metadata(values: [file.standardizedFileURL: m4Metadata(type: "NEF", shutter: 76)])
+        let stale = ReconciliationIssue(id: "stale", fileURL: root.appendingPathComponent("stale.NEF"), message: "Stale issue")
+        let model = ImportDashboardModel(
+            monitor: CardMonitor(provider: M4Volumes([])),
+            scanner: CardScanner(metadataReader: metadata),
+            planner: ImportPlanner(history: history, destinationRoot: tempRoot),
+            seeder: HistorySeeder(history: history, metadataReader: metadata),
+            tempRoot: tempRoot,
+            historyManager: history,
+            capacityChecker: M4Capacity(),
+            initialState: .historyNeedsAttention([stale])
+        )
+
+        await model.reconcileHistory()
+
+        guard case let .historyNeedsAttention(issues) = model.state else {
+            Issue.record("Expected refreshed History Needs Attention state")
+            return
+        }
+        #expect(issues.count == 1)
+        #expect(issues.first?.fileURL == file)
+        #expect(issues.first?.id != stale.id)
+        #expect(model.historyMessage == "Reconciled 0 assets; 1 need attention.")
+    }
 }
 
 struct Milestone4EndToEndTests {

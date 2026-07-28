@@ -306,6 +306,9 @@ final class ImportDashboardModel {
             let report = try await seeder?.reconcile(from: tempRoot)
             guard await reloadHistory(clearMessage: false) else { return }
             historyMessage = report.map { "Reconciled \($0.assetsAccepted) assets; \($0.issues.count) need attention." }
+            if case .historyNeedsAttention = state, let report {
+                state = report.issues.isEmpty ? .waitingForCard : .historyNeedsAttention(report.issues)
+            }
         } catch { historyMessage = error.localizedDescription }
     }
     func deferHistoryIssues() { state = .waitingForCard }
