@@ -602,10 +602,16 @@ struct Milestone4CoordinatorReviewTests {
 
 struct Milestone4MigrationAndPresentationTests {
     @Test
-    func productionEraSessionSchemaAddsSkippedFilesBeforeCopyStateIsUsed() async throws {
+    func productionEraSchemaMigratesEveryManagedColumnBeforeRecovery() async throws {
         let root = try m4Temp(); defer { try? FileManager.default.removeItem(at: root) }
         let database = root.appendingPathComponent("legacy.sqlite")
         try m4SQLite(database, """
+            CREATE TABLE capture_assets (
+                id INTEGER PRIMARY KEY, camera_serial TEXT, shutter_count INTEGER,
+                file_type TEXT NOT NULL, capture_timestamp TEXT,
+                capture_subseconds TEXT NOT NULL DEFAULT '', byte_count INTEGER NOT NULL,
+                sha256 TEXT, completion_state TEXT NOT NULL, completed_at REAL NOT NULL
+            );
             CREATE TABLE import_sessions (
                 id TEXT PRIMARY KEY, source_volume_id TEXT NOT NULL,
                 source_volume_name TEXT NOT NULL, destination_path TEXT NOT NULL,
@@ -613,9 +619,46 @@ struct Milestone4MigrationAndPresentationTests {
                 created_at REAL NOT NULL, last_error TEXT,
                 source_mount_path TEXT NOT NULL DEFAULT '', finalized_at REAL
             );
+            CREATE TABLE import_attempts (
+                id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES import_sessions(id) ON DELETE CASCADE,
+                source_path TEXT NOT NULL, relative_path TEXT NOT NULL,
+                destination_path TEXT NOT NULL, partial_path TEXT NOT NULL,
+                expected_bytes INTEGER NOT NULL, file_type TEXT NOT NULL,
+                camera_serial TEXT, shutter_count INTEGER, capture_timestamp TEXT,
+                capture_subseconds TEXT NOT NULL DEFAULT '', copy_again INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL, copied_bytes INTEGER NOT NULL DEFAULT 0,
+                final_sha256 TEXT, last_error TEXT, UNIQUE(session_id, relative_path)
+            );
+            CREATE TABLE copy_checkpoints (
+                attempt_id TEXT PRIMARY KEY REFERENCES import_attempts(id) ON DELETE CASCADE,
+                copied_bytes INTEGER NOT NULL, expected_bytes INTEGER NOT NULL,
+                source_fingerprint TEXT NOT NULL, partial_path TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            );
+            CREATE TABLE metadata_outcomes (
+                id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL UNIQUE REFERENCES import_attempts(id) ON DELETE CASCADE,
+                status TEXT NOT NULL, sidecar_path TEXT, sidecar_for_extension TEXT, baseline TEXT,
+                embedded_xmp_found INTEGER NOT NULL DEFAULT 0, camera_defaults_preserved INTEGER NOT NULL DEFAULT 0,
+                existing_edits_preserved INTEGER NOT NULL DEFAULT 0, hlg_detected INTEGER NOT NULL DEFAULT 0,
+                hlg_evidence TEXT, flash_metadata_written INTEGER NOT NULL DEFAULT 0,
+                validation_summary TEXT, failure_stage TEXT, last_error TEXT, completed_at REAL
+            );
             """)
 
         let history = try SQLiteImportHistory(databaseURL: database)
+        let requiredColumns: [String: Set<String>] = [
+            "capture_assets": ["id", "camera_serial", "shutter_count", "file_type", "capture_timestamp", "capture_subseconds", "byte_count", "sha256", "completion_state", "completed_at", "identity_method", "seeded", "history_visible"],
+            "import_sessions": ["id", "source_volume_id", "source_volume_name", "destination_path", "status", "planned_bytes", "skipped_files", "created_at", "last_error", "source_mount_path", "finalized_at"],
+            "import_attempts": ["id", "session_id", "source_path", "relative_path", "destination_path", "partial_path", "expected_bytes", "file_type", "camera_serial", "shutter_count", "capture_timestamp", "capture_subseconds", "copy_again", "status", "copied_bytes", "final_sha256", "last_error", "history_visible"],
+            "copy_checkpoints": ["attempt_id", "copied_bytes", "expected_bytes", "source_fingerprint", "partial_path", "updated_at"],
+            "metadata_outcomes": ["id", "attempt_id", "status", "sidecar_path", "sidecar_for_extension", "baseline", "embedded_xmp_found", "camera_defaults_preserved", "existing_edits_preserved", "hlg_detected", "hlg_evidence", "flash_metadata_written", "validation_summary", "exiftool_version", "config_version", "failure_stage", "last_error", "completed_at"],
+            "eject_attempts": ["id", "session_id", "source_volume_id", "source_volume_name", "mount_path", "device_evidence", "requested_mode", "attempted_at", "unmount_result", "eject_result", "error_code", "error_message"],
+            "reconciliation_issues": ["id", "file_path", "message", "resolved", "discovered_at"]
+        ]
+        for (table, expected) in requiredColumns {
+            #expect(try m4TableColumns(database, table) == expected)
+        }
+
         let card = root.appendingPathComponent("Card", isDirectory: true)
         let source = card.appendingPathComponent("DCIM/100NIKON/fixture.JPG")
         try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -641,9 +684,33 @@ struct Milestone4MigrationAndPresentationTests {
         )
 
         let session = try await history.createSession(for: plan, destination: destination)
+        let attempt = try #require(session.attempts.first)
+        let outcome = MetadataOutcome(
+            id: UUID().uuidString,
+            attemptID: attempt.id,
+            status: .recoverable,
+            sidecarURL: destination.appendingPathComponent("101NIKON/fixture.xmp"),
+            sidecarForExtension: "NEF",
+            baseline: .minimalPacket,
+            embeddedXMPFound: false,
+            cameraDefaultsPreserved: true,
+            existingEditsPreserved: true,
+            hlgDetected: false,
+            hlgEvidence: nil,
+            flashMetadataWritten: false,
+            validationSummary: "legacy migration fixture",
+            exifToolVersion: "13.59-test",
+            configVersion: "fixture-config",
+            failureStage: .persistence,
+            lastError: "fixture"
+        )
+        try await history.failMetadata(outcome)
+        let persisted = try #require(await history.loadMetadataOutcome(attemptID: attempt.id))
 
         #expect(session.skippedFiles == 0)
         #expect(session.sourceMountPathWasRecorded)
+        #expect(persisted.exifToolVersion == "13.59-test")
+        #expect(persisted.configVersion == "fixture-config")
     }
 
     @Test
@@ -923,6 +990,25 @@ private func m4SQLite(_ databaseURL: URL, _ sql: String) throws {
     guard sqlite3_open(databaseURL.path, &database) == SQLITE_OK, let database else { throw ImportHistoryError.open("Fixture database") }
     defer { sqlite3_close(database) }
     guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else { throw ImportHistoryError.statement(String(cString: sqlite3_errmsg(database))) }
+}
+
+private func m4TableColumns(_ databaseURL: URL, _ table: String) throws -> Set<String> {
+    var database: OpaquePointer?
+    guard sqlite3_open(databaseURL.path, &database) == SQLITE_OK, let database else {
+        throw ImportHistoryError.open("Fixture database")
+    }
+    defer { sqlite3_close(database) }
+    var statement: OpaquePointer?
+    guard sqlite3_prepare_v2(database, "PRAGMA table_info(\(table));", -1, &statement, nil) == SQLITE_OK,
+          let statement else {
+        throw ImportHistoryError.statement(String(cString: sqlite3_errmsg(database)))
+    }
+    defer { sqlite3_finalize(statement) }
+    var columns: Set<String> = []
+    while sqlite3_step(statement) == SQLITE_ROW {
+        if let name = sqlite3_column_text(statement, 1) { columns.insert(String(cString: name)) }
+    }
+    return columns
 }
 
 private func m4Temp() throws -> URL {

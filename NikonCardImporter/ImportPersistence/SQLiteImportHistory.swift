@@ -139,6 +139,8 @@ actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
         try Self.ensureColumn(handle, table: "import_sessions", column: "source_mount_path", definition: "TEXT NOT NULL DEFAULT ''")
         try Self.ensureColumn(handle, table: "import_sessions", column: "finalized_at", definition: "REAL")
         try Self.ensureColumn(handle, table: "import_attempts", column: "history_visible", definition: "INTEGER NOT NULL DEFAULT 1")
+        try Self.ensureColumn(handle, table: "metadata_outcomes", column: "exiftool_version", definition: "TEXT")
+        try Self.ensureColumn(handle, table: "metadata_outcomes", column: "config_version", definition: "TEXT")
         try Self.execute(handle, sql: """
             CREATE TABLE IF NOT EXISTS eject_attempts (
                 id TEXT PRIMARY KEY, session_id TEXT REFERENCES import_sessions(id) ON DELETE SET NULL,
