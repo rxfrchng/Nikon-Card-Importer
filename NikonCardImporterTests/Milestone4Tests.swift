@@ -602,6 +602,51 @@ struct Milestone4CoordinatorReviewTests {
 
 struct Milestone4MigrationAndPresentationTests {
     @Test
+    func productionEraSessionSchemaAddsSkippedFilesBeforeCopyStateIsUsed() async throws {
+        let root = try m4Temp(); defer { try? FileManager.default.removeItem(at: root) }
+        let database = root.appendingPathComponent("legacy.sqlite")
+        try m4SQLite(database, """
+            CREATE TABLE import_sessions (
+                id TEXT PRIMARY KEY, source_volume_id TEXT NOT NULL,
+                source_volume_name TEXT NOT NULL, destination_path TEXT NOT NULL,
+                status TEXT NOT NULL, planned_bytes INTEGER NOT NULL,
+                created_at REAL NOT NULL, last_error TEXT,
+                source_mount_path TEXT NOT NULL DEFAULT '', finalized_at REAL
+            );
+            """)
+
+        let history = try SQLiteImportHistory(databaseURL: database)
+        let card = root.appendingPathComponent("Card", isDirectory: true)
+        let source = card.appendingPathComponent("DCIM/100NIKON/fixture.JPG")
+        try FileManager.default.createDirectory(at: source.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("fixture bytes".utf8).write(to: source)
+        let file = ScannedFile(
+            sourceURL: source,
+            dcimRelativePath: "100NIKON/fixture.JPG",
+            byteCount: 13,
+            metadata: m4Metadata(type: "JPG", shutter: 42)
+        )
+        let scan = CardScan(
+            volume: MountedVolume(id: "legacy-card", name: "NIKON Z8", mountURL: card),
+            dcimURL: card.appendingPathComponent("DCIM"),
+            files: [file]
+        )
+        let item = PlannedImportItem(file: file, disposition: .new, attentionReason: nil)
+        let destination = root.appendingPathComponent("TEMP/2026-07-28")
+        let plan = ImportPlan(
+            scan: scan,
+            items: [item],
+            requiredBytes: ImportPlan.estimatedRequiredBytes(for: [file]),
+            destinationPreview: destination
+        )
+
+        let session = try await history.createSession(for: plan, destination: destination)
+
+        #expect(session.skippedFiles == 0)
+        #expect(session.sourceMountPathWasRecorded)
+    }
+
+    @Test
     func appHostSuppressesLiveMonitoringUnderXCTestButEnablesProductionBootstrap() {
         #expect(!AppRuntimePolicy.shouldStartLiveMonitoring(environment: ["XCTestConfigurationFilePath": "/tmp/tests.xctestconfiguration"], xctestClassPresent: false))
         #expect(!AppRuntimePolicy.shouldStartLiveMonitoring(environment: [:], xctestClassPresent: true))

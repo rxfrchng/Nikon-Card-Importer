@@ -135,6 +135,7 @@ actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
                 failure_stage TEXT, last_error TEXT, completed_at REAL
             );
             """)
+        try Self.ensureColumn(handle, table: "import_sessions", column: "skipped_files", definition: "INTEGER NOT NULL DEFAULT 0")
         try Self.ensureColumn(handle, table: "import_sessions", column: "source_mount_path", definition: "TEXT NOT NULL DEFAULT ''")
         try Self.ensureColumn(handle, table: "import_sessions", column: "finalized_at", definition: "REAL")
         try Self.ensureColumn(handle, table: "import_attempts", column: "history_visible", definition: "INTEGER NOT NULL DEFAULT 1")
