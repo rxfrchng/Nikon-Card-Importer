@@ -1,0 +1,24 @@
+[
+  {
+    "SourceFile": "/Volumes/NIKON/DCIM/100NIKON/Z8D_0001.NEF",
+    "FileType": "NEF",
+    "Model": "NIKON Z 8",
+    "SerialNumber": "3001234",
+    "ShutterCount": 991,
+    "DateTimeOriginal": "2026:07:27 12:00:00",
+    "SubSecTimeOriginal": "12",
+    "ColorSpace": "BT.2100",
+    "PictureControlName": "Camera HLG Standard",
+    "FlashPowerCode0301": 18,
+    "FlashGroupACompensation0301": 0
+  },
+  {
+    "SourceFile": "/Volumes/NIKON/DCIM/100NIKON/Z8D_0002.JPG",
+    "FileType": "JPEG",
+    "Model": "NIKON Z 8",
+    "SerialNumber": "3001234",
+    "ShutterCount": 992,
+    "DateTimeOriginal": "2026:07:27 12:00:01",
+    "ColorSpace": "sRGB"
+  }
+]

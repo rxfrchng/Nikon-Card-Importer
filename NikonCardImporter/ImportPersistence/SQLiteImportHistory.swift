@@ -1,0 +1,187 @@
+import Foundation
+import SQLite3
+
+enum ImportHistoryError: LocalizedError {
+    case open(String)
+    case statement(String)
+
+    var errorDescription: String? {
+        switch self {
+        case let .open(message): "Could not open import history: \(message)"
+        case let .statement(message): "Import history operation failed: \(message)"
+        }
+    }
+}
+
+actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
+    private var database: OpaquePointer?
+
+    init(databaseURL: URL) throws {
+        try FileManager.default.createDirectory(
+            at: databaseURL.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+
+        var handle: OpaquePointer?
+        let status = sqlite3_open_v2(
+            databaseURL.path,
+            &handle,
+            SQLITE_OPEN_CREATE | SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX,
+            nil
+        )
+        guard status == SQLITE_OK, let handle else {
+            let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "Unknown SQLite error"
+            sqlite3_close(handle)
+            throw ImportHistoryError.open(message)
+        }
+        database = handle
+
+        try Self.execute(handle, sql: "PRAGMA journal_mode=WAL;")
+        try Self.execute(handle, sql: "PRAGMA foreign_keys=ON;")
+        try Self.execute(handle, sql: """
+            CREATE TABLE IF NOT EXISTS capture_assets (
+                id INTEGER PRIMARY KEY,
+                camera_serial TEXT,
+                shutter_count INTEGER,
+                file_type TEXT NOT NULL,
+                capture_timestamp TEXT,
+                capture_subseconds TEXT NOT NULL DEFAULT '',
+                byte_count INTEGER NOT NULL,
+                sha256 TEXT,
+                completion_state TEXT NOT NULL,
+                completed_at REAL NOT NULL
+            );
+            """)
+        try Self.execute(handle, sql: """
+            CREATE UNIQUE INDEX IF NOT EXISTS capture_assets_primary_identity
+            ON capture_assets(camera_serial, shutter_count, file_type)
+            WHERE camera_serial IS NOT NULL AND shutter_count IS NOT NULL AND completion_state = 'complete';
+            """)
+        try Self.execute(handle, sql: """
+            CREATE INDEX IF NOT EXISTS capture_assets_fallback_candidates
+            ON capture_assets(capture_timestamp, capture_subseconds, file_type, byte_count)
+            WHERE completion_state = 'complete';
+            """)
+    }
+
+    func isEmpty() throws -> Bool {
+        let statement = try prepare("SELECT NOT EXISTS(SELECT 1 FROM capture_assets LIMIT 1);")
+        defer { sqlite3_finalize(statement) }
+        guard sqlite3_step(statement) == SQLITE_ROW else { throw currentError() }
+        return sqlite3_column_int(statement, 0) != 0
+    }
+
+    func containsCompleted(_ identity: PrimaryCaptureIdentity) throws -> Bool {
+        let statement = try prepare("""
+            SELECT 1 FROM capture_assets
+            WHERE camera_serial = ? AND shutter_count = ? AND file_type = ?
+              AND completion_state = 'complete'
+            LIMIT 1;
+            """)
+        defer { sqlite3_finalize(statement) }
+        bind(identity.cameraSerialNumber, to: 1, in: statement)
+        sqlite3_bind_int64(statement, 2, identity.shutterCount)
+        bind(identity.fileType.uppercased(), to: 3, in: statement)
+        return sqlite3_step(statement) == SQLITE_ROW
+    }
+
+    func completedCandidates(for key: FallbackCaptureKey) throws -> [HistoricalAsset] {
+        let statement = try prepare("""
+            SELECT camera_serial, shutter_count, file_type, capture_timestamp,
+                   capture_subseconds, byte_count, sha256
+            FROM capture_assets
+            WHERE capture_timestamp = ? AND capture_subseconds = ?
+              AND file_type = ? AND byte_count = ? AND completion_state = 'complete';
+            """)
+        defer { sqlite3_finalize(statement) }
+        bind(key.captureTimestamp, to: 1, in: statement)
+        bind(key.captureSubseconds, to: 2, in: statement)
+        bind(key.fileType.uppercased(), to: 3, in: statement)
+        sqlite3_bind_int64(statement, 4, key.byteCount)
+
+        var assets: [HistoricalAsset] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            let serial = text(at: 0, in: statement)
+            let shutter = sqlite3_column_type(statement, 1) == SQLITE_NULL ? nil : sqlite3_column_int64(statement, 1)
+            let fileType = text(at: 2, in: statement) ?? key.fileType
+            let timestamp = text(at: 3, in: statement)
+            let subseconds = text(at: 4, in: statement) ?? ""
+            let byteCount = sqlite3_column_int64(statement, 5)
+            let checksum = text(at: 6, in: statement)
+            let primary = serial.flatMap { serial in shutter.map { PrimaryCaptureIdentity(cameraSerialNumber: serial, shutterCount: $0, fileType: fileType) } }
+            let fallback = timestamp.map { FallbackCaptureKey(captureTimestamp: $0, captureSubseconds: subseconds, fileType: fileType, byteCount: byteCount) }
+            assets.append(HistoricalAsset(primaryIdentity: primary, fallbackKey: fallback, sha256: checksum))
+        }
+        return assets
+    }
+
+    func recordCompleted(_ assets: [HistoricalAsset]) throws {
+        guard !assets.isEmpty, let database else { return }
+        try Self.execute(database, sql: "BEGIN IMMEDIATE TRANSACTION;")
+        do {
+            for asset in assets {
+                try insert(asset)
+            }
+            try Self.execute(database, sql: "COMMIT;")
+        } catch {
+            try? Self.execute(database, sql: "ROLLBACK;")
+            throw error
+        }
+    }
+
+    private func insert(_ asset: HistoricalAsset) throws {
+        let statement = try prepare("""
+            INSERT OR IGNORE INTO capture_assets (
+                camera_serial, shutter_count, file_type, capture_timestamp,
+                capture_subseconds, byte_count, sha256, completion_state, completed_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, 'complete', ?);
+            """)
+        defer { sqlite3_finalize(statement) }
+
+        bindOptional(asset.primaryIdentity?.cameraSerialNumber, to: 1, in: statement)
+        if let shutter = asset.primaryIdentity?.shutterCount {
+            sqlite3_bind_int64(statement, 2, shutter)
+        } else {
+            sqlite3_bind_null(statement, 2)
+        }
+        bind(asset.primaryIdentity?.fileType ?? asset.fallbackKey?.fileType ?? "UNKNOWN", to: 3, in: statement)
+        bindOptional(asset.fallbackKey?.captureTimestamp, to: 4, in: statement)
+        bind(asset.fallbackKey?.captureSubseconds ?? "", to: 5, in: statement)
+        sqlite3_bind_int64(statement, 6, asset.fallbackKey?.byteCount ?? 0)
+        bindOptional(asset.sha256, to: 7, in: statement)
+        sqlite3_bind_double(statement, 8, Date().timeIntervalSince1970)
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw currentError() }
+    }
+
+    private func prepare(_ sql: String) throws -> OpaquePointer {
+        guard let database else { throw ImportHistoryError.open("Database is closed") }
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
+            throw currentError()
+        }
+        return statement
+    }
+
+    private func bind(_ value: String, to index: Int32, in statement: OpaquePointer) {
+        sqlite3_bind_text(statement, index, value, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
+    }
+
+    private func bindOptional(_ value: String?, to index: Int32, in statement: OpaquePointer) {
+        if let value { bind(value, to: index, in: statement) } else { sqlite3_bind_null(statement, index) }
+    }
+
+    private func text(at index: Int32, in statement: OpaquePointer) -> String? {
+        guard let value = sqlite3_column_text(statement, index) else { return nil }
+        return String(cString: value)
+    }
+
+    private func currentError() -> ImportHistoryError {
+        ImportHistoryError.statement(database.map { String(cString: sqlite3_errmsg($0)) } ?? "Database is closed")
+    }
+
+    private static func execute(_ database: OpaquePointer, sql: String) throws {
+        guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
+            throw ImportHistoryError.statement(String(cString: sqlite3_errmsg(database)))
+        }
+    }
+}

@@ -1,0 +1,112 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		100000000000000000000001 /* NikonCardImporterApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000001 /* NikonCardImporterApp.swift */; };
+		100000000000000000000002 /* MainWindowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000002 /* MainWindowView.swift */; };
+		100000000000000000000003 /* NikonCardImporterTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000003 /* NikonCardImporterTests.swift */; };
+		100000000000000000000004 /* NikonCardImporter.app in Frameworks */ = {isa = PBXBuildFile; fileRef = 200000000000000000000004 /* NikonCardImporter.app */; settings = {ATTRIBUTES = (TestTarget, ); }; };
+		100000000000000000000005 /* ImportModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000006 /* ImportModels.swift */; };
+		100000000000000000000006 /* ImportPlanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000007 /* ImportPlanner.swift */; };
+		100000000000000000000007 /* NikonMetadataReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000008 /* NikonMetadataReader.swift */; };
+		100000000000000000000008 /* CardMonitor.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000009 /* CardMonitor.swift */; };
+		100000000000000000000009 /* CardScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000010 /* CardScanner.swift */; };
+		100000000000000000000010 /* SQLiteImportHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000011 /* SQLiteImportHistory.swift */; };
+		100000000000000000000011 /* HistorySeeder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000012 /* HistorySeeder.swift */; };
+		100000000000000000000012 /* ImportDashboardModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000013 /* ImportDashboardModel.swift */; };
+		100000000000000000000013 /* NikonFlash.config in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000014 /* NikonFlash.config */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		300000000000000000000001 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 400000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 500000000000000000000001;
+			remoteInfo = NikonCardImporter;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFileReference section */
+		200000000000000000000001 /* NikonCardImporterApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NikonCardImporterApp.swift; sourceTree = "<group>"; };
+		200000000000000000000002 /* MainWindowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainWindowView.swift; sourceTree = "<group>"; };
+		200000000000000000000003 /* NikonCardImporterTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NikonCardImporterTests.swift; sourceTree = "<group>"; };
+		200000000000000000000004 /* NikonCardImporter.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = NikonCardImporter.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		200000000000000000000005 /* NikonCardImporterTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NikonCardImporterTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		200000000000000000000006 /* ImportModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportModels.swift; sourceTree = "<group>"; };
+		200000000000000000000007 /* ImportPlanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportPlanner.swift; sourceTree = "<group>"; };
+		200000000000000000000008 /* NikonMetadataReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NikonMetadataReader.swift; sourceTree = "<group>"; };
+		200000000000000000000009 /* CardMonitor.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardMonitor.swift; sourceTree = "<group>"; };
+		200000000000000000000010 /* CardScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CardScanner.swift; sourceTree = "<group>"; };
+		200000000000000000000011 /* SQLiteImportHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SQLiteImportHistory.swift; sourceTree = "<group>"; };
+		200000000000000000000012 /* HistorySeeder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistorySeeder.swift; sourceTree = "<group>"; };
+		200000000000000000000013 /* ImportDashboardModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImportDashboardModel.swift; sourceTree = "<group>"; };
+		200000000000000000000014 /* NikonFlash.config */ = {isa = PBXFileReference; lastKnownFileType = text; path = NikonFlash.config; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		600000000000000000000001 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+		600000000000000000000002 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000004 /* NikonCardImporter.app in Frameworks */, ); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		700000000000000000000001 = {isa = PBXGroup; children = (700000000000000000000002 /* NikonCardImporter */, 700000000000000000000012 /* NikonCardImporterTests */, 700000000000000000000013 /* Products */); sourceTree = "<group>"; };
+		700000000000000000000002 /* NikonCardImporter */ = {isa = PBXGroup; children = (700000000000000000000003 /* App */, 700000000000000000000004 /* AppUI */, 700000000000000000000005 /* ImportDomain */, 700000000000000000000006 /* ImportPersistence */, 700000000000000000000007 /* CardInfrastructure */, 700000000000000000000008 /* CopyInfrastructure */, 700000000000000000000009 /* MetadataInfrastructure */, 700000000000000000000010 /* XMPInfrastructure */, 700000000000000000000011 /* Resources */); path = NikonCardImporter; sourceTree = "<group>"; };
+		700000000000000000000003 /* App */ = {isa = PBXGroup; children = (200000000000000000000001 /* NikonCardImporterApp.swift */, ); path = App; sourceTree = "<group>"; };
+		700000000000000000000004 /* AppUI */ = {isa = PBXGroup; children = (200000000000000000000002 /* MainWindowView.swift */, 200000000000000000000013 /* ImportDashboardModel.swift */, ); path = AppUI; sourceTree = "<group>"; };
+		700000000000000000000005 /* ImportDomain */ = {isa = PBXGroup; children = (200000000000000000000006 /* ImportModels.swift */, 200000000000000000000007 /* ImportPlanner.swift */, ); path = ImportDomain; sourceTree = "<group>"; };
+		700000000000000000000006 /* ImportPersistence */ = {isa = PBXGroup; children = (200000000000000000000011 /* SQLiteImportHistory.swift */, 200000000000000000000012 /* HistorySeeder.swift */, ); path = ImportPersistence; sourceTree = "<group>"; };
+		700000000000000000000007 /* CardInfrastructure */ = {isa = PBXGroup; children = (200000000000000000000009 /* CardMonitor.swift */, 200000000000000000000010 /* CardScanner.swift */, ); path = CardInfrastructure; sourceTree = "<group>"; };
+		700000000000000000000008 /* CopyInfrastructure */ = {isa = PBXGroup; children = (); path = CopyInfrastructure; sourceTree = "<group>"; };
+		700000000000000000000009 /* MetadataInfrastructure */ = {isa = PBXGroup; children = (200000000000000000000008 /* NikonMetadataReader.swift */, ); path = MetadataInfrastructure; sourceTree = "<group>"; };
+		700000000000000000000010 /* XMPInfrastructure */ = {isa = PBXGroup; children = (); path = XMPInfrastructure; sourceTree = "<group>"; };
+		700000000000000000000011 /* Resources */ = {isa = PBXGroup; children = (200000000000000000000014 /* NikonFlash.config */, ); path = Resources; sourceTree = "<group>"; };
+		700000000000000000000012 /* NikonCardImporterTests */ = {isa = PBXGroup; children = (200000000000000000000003 /* NikonCardImporterTests.swift */, ); path = NikonCardImporterTests; sourceTree = "<group>"; };
+		700000000000000000000013 /* Products */ = {isa = PBXGroup; children = (200000000000000000000004 /* NikonCardImporter.app */, 200000000000000000000005 /* NikonCardImporterTests.xctest */, ); name = Products; sourceTree = "<group>"; };
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		500000000000000000000001 /* NikonCardImporter */ = {isa = PBXNativeTarget; buildConfigurationList = 800000000000000000000002 /* Build configuration list for PBXNativeTarget "NikonCardImporter" */; buildPhases = (900000000000000000000001 /* Sources */, 600000000000000000000001 /* Frameworks */, 900000000000000000000003 /* Resources */); buildRules = (); dependencies = (); name = NikonCardImporter; productName = NikonCardImporter; productReference = 200000000000000000000004 /* NikonCardImporter.app */; productType = "com.apple.product-type.application"; };
+		500000000000000000000002 /* NikonCardImporterTests */ = {isa = PBXNativeTarget; buildConfigurationList = 800000000000000000000003 /* Build configuration list for PBXNativeTarget "NikonCardImporterTests" */; buildPhases = (900000000000000000000002 /* Sources */, 600000000000000000000002 /* Frameworks */, 900000000000000000000004 /* Resources */); buildRules = (); dependencies = (A00000000000000000000001 /* PBXTargetDependency */, ); name = NikonCardImporterTests; productName = NikonCardImporterTests; productReference = 200000000000000000000005 /* NikonCardImporterTests.xctest */; productType = "com.apple.product-type.bundle.unit-test"; };
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		400000000000000000000001 /* Project object */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 2640; LastUpgradeCheck = 2640; TargetAttributes = {500000000000000000000001 = {CreatedOnToolsVersion = 26.4; }; 500000000000000000000002 = {CreatedOnToolsVersion = 26.4; TestTargetID = 500000000000000000000001; }; }; }; buildConfigurationList = 800000000000000000000001 /* Build configuration list for PBXProject "NikonCardImporter" */; compatibilityVersion = "Xcode 16.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (en, Base); mainGroup = 700000000000000000000001; productRefGroup = 700000000000000000000013 /* Products */; projectDirPath = ""; projectRoot = ""; targets = (500000000000000000000001 /* NikonCardImporter */, 500000000000000000000002 /* NikonCardImporterTests */); };
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		900000000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000013 /* NikonFlash.config in Resources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		900000000000000000000004 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		900000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000001 /* NikonCardImporterApp.swift in Sources */, 100000000000000000000002 /* MainWindowView.swift in Sources */, 100000000000000000000005 /* ImportModels.swift in Sources */, 100000000000000000000006 /* ImportPlanner.swift in Sources */, 100000000000000000000007 /* NikonMetadataReader.swift in Sources */, 100000000000000000000008 /* CardMonitor.swift in Sources */, 100000000000000000000009 /* CardScanner.swift in Sources */, 100000000000000000000010 /* SQLiteImportHistory.swift in Sources */, 100000000000000000000011 /* HistorySeeder.swift in Sources */, 100000000000000000000012 /* ImportDashboardModel.swift in Sources */); runOnlyForDeploymentPostprocessing = 0; };
+		900000000000000000000002 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000003 /* NikonCardImporterTests.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		A00000000000000000000001 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = 500000000000000000000001 /* NikonCardImporter */; targetProxy = 300000000000000000000001 /* PBXContainerItemProxy */; };
+/* End PBXTargetDependency section */
+
+/* Begin XCBuildConfiguration section */
+		B00000000000000000000001 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; COPY_PHASE_STRIP = NO; DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_TESTABILITY = YES; GCC_C_LANGUAGE_STANDARD = gnu17; GCC_OPTIMIZATION_LEVEL = 0; MACOSX_DEPLOYMENT_TARGET = 15.0; MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE; ONLY_ACTIVE_ARCH = YES; SDKROOT = macosx; SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)"; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; }; name = Debug; };
+		B00000000000000000000002 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {ALWAYS_SEARCH_USER_PATHS = NO; CLANG_ENABLE_MODULES = YES; CLANG_ENABLE_OBJC_ARC = YES; COPY_PHASE_STRIP = NO; DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym"; ENABLE_NS_ASSERTIONS = NO; GCC_C_LANGUAGE_STANDARD = gnu17; MACOSX_DEPLOYMENT_TARGET = 15.0; MTL_ENABLE_DEBUG_INFO = NO; SDKROOT = macosx; SWIFT_COMPILATION_MODE = wholemodule; }; name = Release; };
+		B00000000000000000000003 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; COMBINE_HIDPI_IMAGES = YES; CURRENT_PROJECT_VERSION = 1; ENABLE_HARDENED_RUNTIME = YES; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_CFBundleDisplayName = "Nikon Card Importer"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks"; MARKETING_VERSION = 0.1.0; OTHER_LDFLAGS = "-lsqlite3"; PRODUCT_BUNDLE_IDENTIFIER = com.webbie.NikonCardImporter; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 6.0; }; name = Debug; };
+		B00000000000000000000004 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; COMBINE_HIDPI_IMAGES = YES; CURRENT_PROJECT_VERSION = 1; ENABLE_HARDENED_RUNTIME = YES; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_CFBundleDisplayName = "Nikon Card Importer"; LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../Frameworks"; MARKETING_VERSION = 0.1.0; OTHER_LDFLAGS = "-lsqlite3"; PRODUCT_BUNDLE_IDENTIFIER = com.webbie.NikonCardImporter; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_EMIT_LOC_STRINGS = YES; SWIFT_VERSION = 6.0; }; name = Release; };
+		B00000000000000000000005 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_LOADER = "$(TEST_HOST)"; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; MACOSX_DEPLOYMENT_TARGET = 15.0; PRODUCT_BUNDLE_IDENTIFIER = com.webbie.NikonCardImporterTests; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 6.0; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/NikonCardImporter.app/Contents/MacOS/NikonCardImporter"; }; name = Debug; };
+		B00000000000000000000006 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {BUNDLE_LOADER = "$(TEST_HOST)"; CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; MACOSX_DEPLOYMENT_TARGET = 15.0; PRODUCT_BUNDLE_IDENTIFIER = com.webbie.NikonCardImporterTests; PRODUCT_NAME = "$(TARGET_NAME)"; SWIFT_VERSION = 6.0; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/NikonCardImporter.app/Contents/MacOS/NikonCardImporter"; }; name = Release; };
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		800000000000000000000001 /* Build configuration list for PBXProject "NikonCardImporter" */ = {isa = XCConfigurationList; buildConfigurations = (B00000000000000000000001 /* Debug */, B00000000000000000000002 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		800000000000000000000002 /* Build configuration list for PBXNativeTarget "NikonCardImporter" */ = {isa = XCConfigurationList; buildConfigurations = (B00000000000000000000003 /* Debug */, B00000000000000000000004 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		800000000000000000000003 /* Build configuration list for PBXNativeTarget "NikonCardImporterTests" */ = {isa = XCConfigurationList; buildConfigurations = (B00000000000000000000005 /* Debug */, B00000000000000000000006 /* Release */); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+/* End XCConfigurationList section */
+	};
+	rootObject = 400000000000000000000001 /* Project object */;
+}
