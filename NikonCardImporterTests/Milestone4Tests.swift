@@ -286,6 +286,44 @@ struct Milestone4ReconciliationTests {
         #expect(try Data(contentsOf: sidecar) == existing)
         #expect(!(try await fixture.history.containsCompleted(PrimaryCaptureIdentity(cameraSerialNumber: "3001234", shutterCount: 73, fileType: "NEF"))))
     }
+
+    @Test @MainActor
+    func reconciliationMessagePersistsAndConcurrentStartIsSuppressed() async throws {
+        let root = try m4Temp(); defer { try? FileManager.default.removeItem(at: root) }
+        let temp = root.appendingPathComponent("TEMP/one", isDirectory: true)
+        try FileManager.default.createDirectory(at: temp, withIntermediateDirectories: true)
+        try Data("fixture".utf8).write(to: temp.appendingPathComponent("one.JPG"))
+        let history = try SQLiteImportHistory(databaseURL: root.appendingPathComponent("history.sqlite"))
+        let metadata = M4BlockingMetadata(value: m4Metadata(type: "JPG", shutter: 74))
+        let seeder = HistorySeeder(history: history, metadataReader: metadata)
+        let model = ImportDashboardModel(
+            monitor: CardMonitor(provider: M4Volumes([])),
+            scanner: CardScanner(metadataReader: M4Metadata(values: [:])),
+            planner: ImportPlanner(history: history, destinationRoot: temp),
+            seeder: seeder,
+            tempRoot: root.appendingPathComponent("TEMP"),
+            historyManager: history,
+            capacityChecker: M4Capacity()
+        )
+
+        let first = Task { await model.reconcileHistory() }
+        for _ in 0..<1_000 {
+            if await metadata.callCount == 1 { break }
+            await Task.yield()
+        }
+
+        #expect(await metadata.callCount == 1)
+        #expect(model.isReconcilingHistory)
+        await model.reconcileHistory()
+        #expect(await metadata.callCount == 1)
+
+        await metadata.release()
+        await first.value
+
+        #expect(!model.isReconcilingHistory)
+        #expect(model.historyMessage == "Reconciled 1 assets; 0 need attention.")
+        #expect(model.historyRecords.count == 1)
+    }
 }
 
 struct Milestone4EndToEndTests {
@@ -631,6 +669,31 @@ private actor M4Metadata: NikonMetadataReading {
     let values: [URL: NikonMetadata]
     init(values: [URL: NikonMetadata]) { self.values = values }
     func readMetadata(for files: [URL]) -> [URL: NikonMetadata] { Dictionary(uniqueKeysWithValues: files.compactMap { url in values[url.standardizedFileURL].map { (url.standardizedFileURL, $0) } }) }
+}
+
+private actor M4BlockingMetadata: NikonMetadataReading {
+    let value: NikonMetadata
+    private var continuation: CheckedContinuation<Void, Never>?
+    private var released = false
+    private(set) var callCount = 0
+
+    init(value: NikonMetadata) {
+        self.value = value
+    }
+
+    func readMetadata(for files: [URL]) async -> [URL: NikonMetadata] {
+        callCount += 1
+        if !released {
+            await withCheckedContinuation { continuation = $0 }
+        }
+        return Dictionary(uniqueKeysWithValues: files.map { ($0.standardizedFileURL, value) })
+    }
+
+    func release() {
+        released = true
+        continuation?.resume()
+        continuation = nil
+    }
 }
 
 private actor M4EndToEndMetadata: NikonMetadataReading {

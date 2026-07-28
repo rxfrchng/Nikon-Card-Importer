@@ -600,7 +600,14 @@ struct MainWindowView: View {
             Label("History Needs Attention", systemImage: "exclamationmark.triangle").font(.title2.weight(.semibold))
             Text("\(issues.count) destination item(s) were not accepted as duplicate-eligible.")
             ForEach(issues.prefix(8)) { issue in VStack(alignment: .leading) { Text(issue.fileURL.lastPathComponent); Text(issue.message).font(.caption).foregroundStyle(.secondary) } }
-            HStack { Button("Retry Reconciliation") { Task { await model.reconcileHistory() } }.buttonStyle(.borderedProminent); Button("Defer") { model.deferHistoryIssues() } }
+            HStack {
+                Button(model.isReconcilingHistory ? "Reconciling…" : "Retry Reconciliation") {
+                    Task { await model.reconcileHistory() }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(model.isReconcilingHistory)
+                Button("Defer") { model.deferHistoryIssues() }
+            }
         }.padding(32).frame(maxWidth: 760)
     }
 
@@ -629,9 +636,16 @@ struct MainWindowView: View {
                     }.tag(record.id)
                 }
                 HStack {
-                    Button(activeBootstrapMode == .acceptance ? "Reconcile Acceptance Scratch" : "Reconcile TEMP") {
+                    Button(
+                        model.isReconcilingHistory
+                            ? "Reconciling…"
+                            : (activeBootstrapMode == .acceptance
+                                ? "Reconcile Acceptance Scratch"
+                                : "Reconcile TEMP")
+                    ) {
                         Task { await model.reconcileHistory() }
                     }
+                    .disabled(model.isReconcilingHistory)
                     Spacer()
                     Button("Forget Selected History", role: .destructive) { pendingHistoryForget = true }.disabled(historySelection.isEmpty)
                 }

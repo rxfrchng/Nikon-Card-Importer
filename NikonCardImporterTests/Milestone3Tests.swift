@@ -171,6 +171,74 @@ struct LightroomXMPWriterTests {
     }
 
     @Test
+    func existingExifToolMultiDescriptionPacketPreservesSemanticMetadata() async throws {
+        let root = try m3Temp(); defer { try? FileManager.default.removeItem(at: root) }
+        let nef = root.appendingPathComponent("multi.NEF")
+        try Data("nef".utf8).write(to: nef)
+        let sidecar = root.appendingPathComponent("multi.xmp")
+        try Data("""
+        <?xpacket begin='﻿' id='W5M0MpCehiHzreSzNTczkc9d'?>
+        <x:xmpmeta xmlns:x='adobe:ns:meta/'>
+          <rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>
+            <rdf:Description rdf:about='' xmlns:crd='http://ns.adobe.com/camera-raw-defaults/1.0/'>
+              <crd:Exposure2012>0.33</crd:Exposure2012>
+              <crd:Highlights2012>-21</crd:Highlights2012>
+              <crd:CameraProfile>Camera Neutral</crd:CameraProfile>
+            </rdf:Description>
+            <rdf:Description rdf:about='' xmlns:crs='http://ns.adobe.com/camera-raw-settings/1.0/'>
+              <crs:HasCrop>True</crs:HasCrop>
+              <crs:CropTop>0.125</crs:CropTop>
+              <crs:ProcessVersion>11.0</crs:ProcessVersion>
+            </rdf:Description>
+            <rdf:Description rdf:about='' xmlns:photoshop='http://ns.adobe.com/photoshop/1.0/'>
+              <photoshop:LabelColor>red</photoshop:LabelColor>
+              <photoshop:SidecarForExtension>NEF</photoshop:SidecarForExtension>
+            </rdf:Description>
+            <rdf:Description rdf:about='' xmlns:xmp='http://ns.adobe.com/xap/1.0/'>
+              <xmp:CreateDate>2026:07:23 15:40:50.61</xmp:CreateDate>
+              <xmp:CreatorTool>NIKON Z 8 Ver.03.10</xmp:CreatorTool>
+              <xmp:Label>Red</xmp:Label>
+              <xmp:Rating>4</xmp:Rating>
+            </rdf:Description>
+          </rdf:RDF>
+        </x:xmpmeta>
+        <?xpacket end='w'?>
+        """.utf8).write(to: sidecar)
+
+        let result = try await LightroomXMPWriter(
+            extractor: M3MetadataProvider(packet: nil)
+        ).process(nefURL: nef, metadata: m3Metadata())
+        let document = try XMLDocument(data: Data(contentsOf: sidecar))
+        func exactNodes(_ localName: String, namespace: String) throws -> [XMLNode] {
+            try document.nodes(
+                forXPath: "//@*[local-name()='\(localName)'] | //*[local-name()='\(localName)']"
+            ).filter { $0.uri == namespace }
+        }
+
+        #expect(result.baseline == .existingSidecar)
+        #expect(result.cameraDefaultsPreserved)
+        #expect(result.existingEditsPreserved)
+        #expect(try exactNodes("Exposure2012", namespace: "http://ns.adobe.com/camera-raw-defaults/1.0/").first?.stringValue == "0.33")
+        #expect(try exactNodes("Highlights2012", namespace: "http://ns.adobe.com/camera-raw-defaults/1.0/").first?.stringValue == "-21")
+        #expect(try exactNodes("CameraProfile", namespace: "http://ns.adobe.com/camera-raw-defaults/1.0/").first?.stringValue == "Camera Neutral")
+        #expect(try exactNodes("HasCrop", namespace: "http://ns.adobe.com/camera-raw-settings/1.0/").first?.stringValue == "True")
+        #expect(try exactNodes("CropTop", namespace: "http://ns.adobe.com/camera-raw-settings/1.0/").first?.stringValue == "0.125")
+        #expect(try exactNodes("ProcessVersion", namespace: "http://ns.adobe.com/camera-raw-settings/1.0/").first?.stringValue == "11.0")
+        #expect(try exactNodes("CreateDate", namespace: "http://ns.adobe.com/xap/1.0/").first?.stringValue == "2026:07:23 15:40:50.61")
+        #expect(try exactNodes("CreatorTool", namespace: "http://ns.adobe.com/xap/1.0/").first?.stringValue == "NIKON Z 8 Ver.03.10")
+        #expect(try exactNodes("Rating", namespace: "http://ns.adobe.com/xap/1.0/").first?.stringValue == "4")
+        let labels = try exactNodes("Label", namespace: "http://ns.adobe.com/xap/1.0/")
+        let labelColors = try exactNodes("LabelColor", namespace: "http://ns.adobe.com/photoshop/1.0/")
+        let owners = try exactNodes("SidecarForExtension", namespace: "http://ns.adobe.com/photoshop/1.0/")
+        #expect(labels.count == 1)
+        #expect(labels.first?.stringValue == "Purple")
+        #expect(labelColors.count == 1)
+        #expect(labelColors.first?.stringValue == "purple")
+        #expect(owners.count == 1)
+        #expect(owners.first?.stringValue == "NEF")
+    }
+
+    @Test
     func newZ8AndZ50HLGReceiveFullInitializationButSupportingEvidenceAloneDoesNot() async throws {
         for model in ["NIKON Z 8", "NIKON Z50_2"] {
             let root = try m3Temp(); defer { try? FileManager.default.removeItem(at: root) }

@@ -263,6 +263,15 @@ actor LightroomXMPWriter {
         let nodes = try document.nodes(forXPath: "//@* | //*[not(*)]")
         var values: [String: [String]] = [:]
         for node in nodes {
+            // rdf:Description is a structural container, not user metadata.
+            // Moving its final managed property can make it newly empty without
+            // changing any unrelated semantic value.
+            if node.kind == .element,
+               node.uri == Self.rdf,
+               node.localName == "Description" {
+                continue
+            }
+
             var cursor: XMLNode? = node
             var isManaged = false
             while let current = cursor {
@@ -285,6 +294,7 @@ actor LightroomXMPWriter {
     private static let crs = "http://ns.adobe.com/camera-raw-settings/1.0/"
     private static let aux = "http://ns.adobe.com/exif/1.0/aux/"
     private static let iptc = XMPLangAlt.iptcNamespace
+    private static let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
     private static let namespaces = ["xmp": xmp, "photoshop": photoshop, "crs": crs, "aux": aux, "Iptc4xmpCore": iptc]
     private static let minimalPacket = Data("""
     <?xpacket begin='﻿' id='W5M0MpCehiHzreSzNTczkc9d'?>

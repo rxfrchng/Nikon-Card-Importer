@@ -31,6 +31,7 @@ final class ImportDashboardModel {
     private(set) var historyFilter: HistoryFilter = .all
     private(set) var historySearch = ""
     private(set) var historyMessage: String?
+    private(set) var isReconcilingHistory = false
     private(set) var recoveryEjectMessage: String?
 
     @ObservationIgnored private let monitor: CardMonitor
@@ -297,10 +298,14 @@ final class ImportDashboardModel {
     func updateHistory(search: String, filter: HistoryFilter) async { historySearch = search; historyFilter = filter; await reloadHistory() }
     func forgetHistory(_ ids: Set<String>) async { do { try await historyManager?.forgetHistory(recordIDs: ids); historyMessage = nil; await reloadHistory() } catch { historyMessage = error.localizedDescription } }
     func reconcileHistory() async {
+        guard !isReconcilingHistory else { return }
+        isReconcilingHistory = true
+        defer { isReconcilingHistory = false }
+
         do {
             let report = try await seeder?.reconcile(from: tempRoot)
+            guard await reloadHistory(clearMessage: false) else { return }
             historyMessage = report.map { "Reconciled \($0.assetsAccepted) assets; \($0.issues.count) need attention." }
-            await reloadHistory()
         } catch { historyMessage = error.localizedDescription }
     }
     func deferHistoryIssues() { state = .waitingForCard }
@@ -462,9 +467,16 @@ final class ImportDashboardModel {
         ImportCompletionSummary(session: summary.session, sourceVolume: summary.sourceVolume, destinationURL: summary.destinationURL, copiedCount: summary.copiedCount, skippedCount: summary.skippedCount, failedCount: summary.failedCount, metadataComplete: summary.metadataComplete, ejectAttempt: eject)
     }
 
-    private func reloadHistory() async {
-        do { historyRecords = try await historyManager?.historyRecords(search: historySearch, filter: historyFilter) ?? []; historyMessage = nil }
-        catch { historyMessage = error.localizedDescription }
+    @discardableResult
+    private func reloadHistory(clearMessage: Bool = true) async -> Bool {
+        do {
+            historyRecords = try await historyManager?.historyRecords(search: historySearch, filter: historyFilter) ?? []
+            if clearMessage { historyMessage = nil }
+            return true
+        } catch {
+            historyMessage = error.localizedDescription
+            return false
+        }
     }
 
     private static func destinationFolderName() -> String {
