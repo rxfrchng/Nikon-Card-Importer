@@ -60,6 +60,8 @@ DEVELOPMENT_TEAM="your locally configured team identifier" \
 
 The team value is supplied only to that shell invocation and must never be committed or added to the shared scheme. The launcher refuses a dirty working tree, prints the exact source HEAD, performs an `xcodebuild clean build` into its dedicated Derived Data location, strictly verifies the signature, and launches only that fresh product. It cannot accept an arbitrary or previously built app bundle.
 
+Signed Debug builds are LLVM profile-instrumented. Before launch, the helper canonically resolves the dedicated Derived Data path, rejects any profile directory that resolves inside the project root, creates `<DerivedData>/ProfileData`, and supplies an absolute `LLVM_PROFILE_FILE=<DerivedData>/ProfileData/NikonCardImporter-%p-%m.profraw` only to the app process. It prints that exact pattern with the other safety evidence. No `default.profraw`, relative profile path, or other LLVM profiling output may enter the checkout.
+
 The independent reviewer may additionally pin the expected checkpoint without storing it in the repository:
 
 ```zsh
@@ -68,7 +70,7 @@ NIKON_STAGE_C_EXPECTED_HEAD="reviewer-supplied-full-commit-id" \
   ./Scripts/launch-stage-c-acceptance.sh
 ```
 
-The helper fails before building when `DEVELOPMENT_TEAM` is absent and fails before launch when the optional expected HEAD differs. It prints the built HEAD, app path, scratch root, acceptance database, and suppressed ejection policy. It does not insert or mount a card, authorize monitoring, copy, or eject.
+The helper fails before building when `DEVELOPMENT_TEAM` is absent and fails before launch when the optional expected HEAD differs. It prints the built HEAD, app path, scratch root, acceptance database, LLVM profile-output pattern, and suppressed ejection policy. It does not insert or mount a card, authorize monitoring, copy, or eject.
 
 1. Launch with the helper only after the acceptance composition has passed independent review and the user has separately authorized the live Stage C run.
 2. Before inserting a card or starting monitoring, confirm the persistent red `STAGE C ACCEPTANCE MODE` banner, exact scratch root, separate database, and `Automatic ejection disabled`.

@@ -235,12 +235,68 @@ struct StageCAcceptanceCompositionTests {
         #expect(helper.contains("codesign --verify --deep --strict"))
         #expect(helper.contains("NIKON_IMPORTER_MODE=acceptance"))
         #expect(helper.contains(AppRuntimePolicy.acceptanceAcknowledgementArgument))
+        #expect(helper.contains("LLVM_PROFILE_FILE=\"${profile_output_pattern}\""))
+        #expect(helper.contains("profile_output_dir=\"${derived_data}/ProfileData\""))
+        #expect(helper.contains("NikonCardImporter-%p-%m.profraw"))
+        #expect(helper.contains("/bin/mkdir -p -- \"${profile_output_dir}\""))
+        #expect(helper.contains("print \"LLVM profile output: ${profile_output_pattern}\""))
+        #expect(helper.contains("stage_c_require_profile_outside_project"))
+        #expect(!helper.contains("LLVM_PROFILE_FILE=default.profraw"))
+        #expect(!helper.contains("LLVM_PROFILE_FILE=\"default.profraw\""))
 
         let teamCheck = try #require(helper.range(of: "${DEVELOPMENT_TEAM:?"))
         let build = try #require(helper.range(of: "/usr/bin/xcodebuild"))
         let signature = try #require(helper.range(of: "/usr/bin/codesign --verify"))
+        let profileDirectory = try #require(helper.range(of: "/bin/mkdir -p -- \"${profile_output_dir}\""))
+        let launch = try #require(helper.range(of: "LLVM_PROFILE_FILE=\"${profile_output_pattern}\""))
         #expect(teamCheck.lowerBound < build.lowerBound)
         #expect(build.lowerBound < signature.lowerBound)
+        #expect(signature.lowerBound < profileDirectory.lowerBound)
+        #expect(profileDirectory.lowerBound < launch.lowerBound)
+    }
+
+    @Test("Stage C profile containment policy rejects canonical project aliases but permits siblings")
+    func profileContainmentPolicyIsCanonicalAndBoundarySafe() throws {
+        let projectRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let policyURL = projectRoot.appendingPathComponent("Scripts/stage-c-path-safety.zsh")
+        let root = try stageCTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let checkout = root.appendingPathComponent("Nikon Card Importer", isDirectory: true)
+        let sibling = root.appendingPathComponent("Nikon Card Importer-Signed", isDirectory: true)
+        let outside = root.appendingPathComponent("DerivedData", isDirectory: true)
+        try FileManager.default.createDirectory(at: checkout, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: sibling, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        let alias = root.appendingPathComponent("checkout-alias", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: checkout)
+
+        #expect(try runStageCPathPolicy(
+            policyURL: policyURL,
+            projectRoot: checkout,
+            candidate: checkout.appendingPathComponent("ProfileData")
+        ) != 0)
+        #expect(try runStageCPathPolicy(
+            policyURL: policyURL,
+            projectRoot: checkout,
+            candidate: checkout.appendingPathComponent("../Nikon Card Importer/ProfileData")
+        ) != 0)
+        #expect(try runStageCPathPolicy(
+            policyURL: policyURL,
+            projectRoot: checkout,
+            candidate: alias.appendingPathComponent("ProfileData")
+        ) != 0)
+        #expect(try runStageCPathPolicy(
+            policyURL: policyURL,
+            projectRoot: checkout,
+            candidate: sibling.appendingPathComponent("ProfileData")
+        ) == 0)
+        #expect(try runStageCPathPolicy(
+            policyURL: policyURL,
+            projectRoot: checkout,
+            candidate: outside.appendingPathComponent("ProfileData")
+        ) == 0)
     }
 
     @Test("Acceptance activation requires the exact paired opt-in and production remains default")
@@ -745,4 +801,26 @@ private func stageCTemporaryDirectory() throws -> URL {
         .appendingPathComponent("NikonCardImporter-StageC-\(UUID().uuidString)", isDirectory: true)
     try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
     return url
+}
+
+private func runStageCPathPolicy(
+    policyURL: URL,
+    projectRoot: URL,
+    candidate: URL
+) throws -> Int32 {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+    process.arguments = [
+        "-c",
+        ". \"$1\"; stage_c_require_profile_outside_project \"$2\" \"$3\"",
+        "--",
+        policyURL.path,
+        projectRoot.path,
+        candidate.path
+    ]
+    process.standardOutput = Pipe()
+    process.standardError = Pipe()
+    try process.run()
+    process.waitUntilExit()
+    return process.terminationStatus
 }
