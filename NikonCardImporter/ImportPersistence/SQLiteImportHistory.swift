@@ -1,6 +1,22 @@
 import Foundation
 import SQLite3
 
+// Access to `pointer` is confined to SQLiteImportHistory; Sendable allows only
+// the owner's deinit to provide a defensive close outside actor isolation.
+private final class SQLiteHandleOwner: @unchecked Sendable {
+    var pointer: OpaquePointer?
+
+    init(_ pointer: OpaquePointer?) {
+        self.pointer = pointer
+    }
+
+    deinit {
+        if let pointer {
+            sqlite3_close_v2(pointer)
+        }
+    }
+}
+
 enum ImportHistoryError: LocalizedError {
     case open(String)
     case statement(String)
@@ -14,7 +30,11 @@ enum ImportHistoryError: LocalizedError {
 }
 
 actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
-    var database: OpaquePointer?
+    private let handleOwner: SQLiteHandleOwner
+    var database: OpaquePointer? {
+        get { handleOwner.pointer }
+        set { handleOwner.pointer = newValue }
+    }
 
     init(databaseURL: URL) throws {
         try FileManager.default.createDirectory(
@@ -34,7 +54,7 @@ actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
             sqlite3_close(handle)
             throw ImportHistoryError.open(message)
         }
-        database = handle
+        handleOwner = SQLiteHandleOwner(handle)
 
         try Self.execute(handle, sql: "PRAGMA journal_mode=WAL;")
         try Self.execute(handle, sql: "PRAGMA foreign_keys=ON;")
@@ -138,6 +158,15 @@ actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
         defer { sqlite3_finalize(statement) }
         guard sqlite3_step(statement) == SQLITE_ROW else { throw currentError() }
         return sqlite3_column_int(statement, 0) != 0
+    }
+
+    func close() throws {
+        guard let database else { return }
+        let status = sqlite3_close(database)
+        guard status == SQLITE_OK else {
+            throw ImportHistoryError.statement("Could not close import history: \(String(cString: sqlite3_errmsg(database)))")
+        }
+        self.database = nil
     }
 
     func containsCompleted(_ identity: PrimaryCaptureIdentity) throws -> Bool {

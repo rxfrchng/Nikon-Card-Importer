@@ -1,15 +1,105 @@
 import SwiftUI
 
 struct MainWindowView: View {
-    @State private var model = ImportDashboardModel.live()
+    @State private var model: ImportDashboardModel
     @State private var pendingDiscard: CopySessionRecord?
     @State private var pendingHistoryForget = false
     @State private var historySelection: Set<String> = []
+    @State private var preflightReport: PreflightReport?
+    @State private var isRunningPreflight = false
+    @State private var isShowingDiagnostics = false
+    @State private var liveMonitoringStarted = false
+    @State private var activeBootstrapMode: AppBootstrapMode?
+    @State private var monitorTaskController = LiveMonitorTaskController()
+    private let requestedBootstrapMode: AppBootstrapMode?
+    private let usesInjectedModel: Bool
+    private let preflight: any ReleasePreflightChecking
+
+    init(
+        bootstrapMode: AppBootstrapMode? = nil,
+        preflight: any ReleasePreflightChecking = ReleasePreflightService.live(),
+        model: ImportDashboardModel? = nil
+    ) {
+        requestedBootstrapMode = bootstrapMode
+        usesInjectedModel = model != nil
+        self.preflight = preflight
+        _model = State(initialValue: model ?? .isolated())
+        _activeBootstrapMode = State(initialValue: bootstrapMode)
+    }
 
     var body: some View {
         NavigationStack {
             Group {
-                switch model.state {
+                if activeBootstrapMode == nil {
+                    progressView(title: "Preparing application", detail: "Live services remain disabled")
+                } else if activeBootstrapMode?.permitsLiveServices == true, preflightReport == nil {
+                    progressView(title: "Checking prerequisites", detail: "No card or TEMP folder is being scanned")
+                } else if let report = preflightReport, !report.canStartMonitoring {
+                    preflightFailureView(report)
+                } else if let report = preflightReport,
+                          activeBootstrapMode?.permitsLiveServices == true,
+                          !liveMonitoringStarted {
+                    preflightReadyView(report)
+                } else {
+                    dashboardContent
+                }
+            }
+            .navigationTitle("Nikon Card Importer")
+            .toolbar {
+                ToolbarItem {
+                    Button("Rescan", systemImage: "arrow.clockwise") {
+                        Task { await model.rescan() }
+                    }
+                    .disabled(activeBootstrapMode?.permitsLiveServices == true && !liveMonitoringStarted)
+                }
+                ToolbarItem {
+                    Button("History", systemImage: "clock.arrow.circlepath") { Task { await model.openHistory() } }
+                        .disabled(activeBootstrapMode?.permitsLiveServices == true && !liveMonitoringStarted)
+                }
+                ToolbarItem {
+                    Button("About & Diagnostics", systemImage: "info.circle") { isShowingDiagnostics = true }
+                }
+            }
+        }
+        .frame(minWidth: 820, minHeight: 560)
+        .task {
+            let resolvedMode = requestedBootstrapMode ?? AppRuntimePolicy.currentMode()
+            activeBootstrapMode = resolvedMode
+            guard resolvedMode.permitsLiveServices else { return }
+            await runPreflight()
+        }
+        .task(id: liveMonitoringStarted) {
+            guard liveMonitoringStarted, let report = preflightReport else { return }
+            let began = await monitorTaskController.begin(
+                mode: activeBootstrapMode ?? .fixture,
+                preflightPassed: report.canStartMonitoring,
+                authorized: liveMonitoringStarted
+            )
+            guard began else { return }
+            await model.monitorCards()
+            await monitorTaskController.finish(cancelled: Task.isCancelled)
+        }
+        .onDisappear {
+            liveMonitoringStarted = false
+        }
+        .confirmationDialog("Discard partial import?", isPresented: Binding(get: { pendingDiscard != nil }, set: { if !$0 { pendingDiscard = nil } }), titleVisibility: .visible) {
+            Button("Discard Partial Import", role: .destructive) {
+                if let session = pendingDiscard { Task { await model.discardPartialSession(session) } }
+                pendingDiscard = nil
+            }
+            Button("Keep for Recovery", role: .cancel) { pendingDiscard = nil }
+        } message: { Text("This deletes only this session’s partial files and checkpoints. Verified originals are retained.") }
+        .sheet(isPresented: Binding(get: { model.isShowingHistory }, set: { if !$0 { model.closeHistory() } })) { historyView }
+        .sheet(isPresented: $isShowingDiagnostics) { diagnosticsView }
+        .confirmationDialog("Forget selected history?", isPresented: $pendingHistoryForget, titleVisibility: .visible) {
+            Button("Forget Selected History", role: .destructive) { Task { await model.forgetHistory(historySelection); historySelection.removeAll() } }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("Only database history and duplicate eligibility are removed. Originals, sidecars, TEMP folders, and card files are never deleted.") }
+    }
+
+    @ViewBuilder
+    private var dashboardContent: some View {
+        switch model.state {
                 case .preparingHistory:
                     progressView(title: "Preparing import history", detail: "Reading existing TEMP folders")
                 case .waitingForCard:
@@ -52,37 +142,92 @@ struct MainWindowView: View {
                         systemImage: "exclamationmark.triangle",
                         description: Text(message)
                     )
-                }
-            }
-            .navigationTitle("Nikon Card Importer")
-            .toolbar {
-                ToolbarItem {
-                    Button("Rescan", systemImage: "arrow.clockwise") {
-                        Task { await model.rescan() }
+        }
+    }
+
+    private func runPreflight() async {
+        guard !isRunningPreflight else { return }
+        isRunningPreflight = true
+        let report = await preflight.run()
+        preflightReport = report
+        isRunningPreflight = false
+    }
+
+    private func authorizeLiveMonitoring() {
+        guard let report = preflightReport,
+              AppCompositionPolicy.shouldConstructLiveServices(
+                mode: activeBootstrapMode ?? .fixture,
+                preflightPassed: report.canStartMonitoring,
+                liveMonitoringAuthorized: true
+              ) else { return }
+        if !usesInjectedModel { model = .live() }
+        liveMonitoringStarted = true
+    }
+
+    private func preflightFailureView(_ report: PreflightReport) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                Label("Preflight needs attention", systemImage: "exclamationmark.triangle.fill")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(.orange)
+                Text("Live card monitoring has not started.").foregroundStyle(.secondary)
+                ForEach(report.checks) { check in
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label(check.title, systemImage: check.status == .failed ? "xmark.circle.fill" : "checkmark.circle.fill")
+                            .font(.headline)
+                        Text(check.detail)
+                        if let action = check.action { Text(action).font(.caption).foregroundStyle(.secondary) }
                     }
                 }
-                ToolbarItem {
-                    Button("History", systemImage: "clock.arrow.circlepath") { Task { await model.openHistory() } }
+                Button("Retry Preflight") {
+                    preflightReport = nil
+                    Task { await runPreflight() }
+                }.buttonStyle(.borderedProminent)
+            }.padding(32).frame(maxWidth: 720, alignment: .leading)
+        }
+    }
+
+    private func preflightReadyView(_ report: PreflightReport) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Ready for live card monitoring", systemImage: "checkmark.circle.fill")
+                .font(.title2.weight(.semibold)).foregroundStyle(.green)
+            Text("Preflight is complete. No mounted volume or TEMP contents have been scanned.")
+                .foregroundStyle(.secondary)
+            ForEach(report.checks.filter { $0.status != .warning }) { check in
+                Label(check.title, systemImage: "checkmark.circle")
+            }
+            Text("Starting monitoring will enumerate mounted volumes and may cause macOS to request Removable Volumes access. Card detection and plan review remain read-only.")
+                .font(.callout).foregroundStyle(.secondary)
+            Button("Start Live Card Monitoring") {
+                authorizeLiveMonitoring()
+            }.buttonStyle(.borderedProminent)
+        }.padding(32).frame(maxWidth: 720, alignment: .leading)
+    }
+
+    private var diagnosticsView: some View {
+        let diagnostics = AppDiagnostics(bundle: .main, report: preflightReport, mode: activeBootstrapMode ?? .fixture)
+        return NavigationStack {
+            Form {
+                LabeledContent("Version", value: diagnostics.version)
+                LabeledContent("Build", value: diagnostics.build)
+                LabeledContent("Mode", value: diagnostics.mode.rawValue)
+                LabeledContent("ExifTool", value: diagnostics.exifTool)
+                LabeledContent("NikonFlash.config", value: diagnostics.configuration)
+                LabeledContent("Database") { Text(diagnostics.databaseLocation).textSelection(.enabled) }
+                LabeledContent("TEMP root") { Text(diagnostics.tempRoot).textSelection(.enabled) }
+                Text("Diagnostics contain status and the displayed configured locations only; image metadata is never included.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .padding()
+            .navigationTitle("About & Diagnostics")
+            .toolbar {
+                Button("Copy Diagnostics") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(diagnostics.copyText, forType: .string)
                 }
+                Button("Done") { isShowingDiagnostics = false }
             }
-        }
-        .frame(minWidth: 820, minHeight: 560)
-        .task {
-            guard AppRuntimePolicy.shouldStartLiveMonitoring() else { return }
-            await model.monitorCards()
-        }
-        .confirmationDialog("Discard partial import?", isPresented: Binding(get: { pendingDiscard != nil }, set: { if !$0 { pendingDiscard = nil } }), titleVisibility: .visible) {
-            Button("Discard Partial Import", role: .destructive) {
-                if let session = pendingDiscard { Task { await model.discardPartialSession(session) } }
-                pendingDiscard = nil
-            }
-            Button("Keep for Recovery", role: .cancel) { pendingDiscard = nil }
-        } message: { Text("This deletes only this session’s partial files and checkpoints. Verified originals are retained.") }
-        .sheet(isPresented: Binding(get: { model.isShowingHistory }, set: { if !$0 { model.closeHistory() } })) { historyView }
-        .confirmationDialog("Forget selected history?", isPresented: $pendingHistoryForget, titleVisibility: .visible) {
-            Button("Forget Selected History", role: .destructive) { Task { await model.forgetHistory(historySelection); historySelection.removeAll() } }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("Only database history and duplicate eligibility are removed. Originals, sidecars, TEMP folders, and card files are never deleted.") }
+        }.frame(minWidth: 650, minHeight: 430)
     }
 
     private func progressView(title: String, detail: String) -> some View {
@@ -381,16 +526,6 @@ struct MainWindowView: View {
                 }
             }.padding().navigationTitle("Import History").toolbar { Button("Done") { model.closeHistory() } }
         }.frame(minWidth: 900, minHeight: 600)
-    }
-}
-
-struct AppRuntimePolicy {
-    static func shouldStartLiveMonitoring(
-        environment: [String: String] = ProcessInfo.processInfo.environment,
-        xctestClassPresent: Bool = NSClassFromString("XCTestCase") != nil
-    ) -> Bool {
-        let testEnvironmentKeys = ["XCTestConfigurationFilePath", "XCTestBundlePath", "XCInjectBundleInto"]
-        return !xctestClassPresent && !testEnvironmentKeys.contains(where: { environment[$0] != nil })
     }
 }
 
