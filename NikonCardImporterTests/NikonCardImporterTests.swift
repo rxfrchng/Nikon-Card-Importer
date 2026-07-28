@@ -343,7 +343,7 @@ struct RecoverableCopyEngineTests {
 
         await #expect(throws: CopyInterruptionReason.self) {
             let differentVolume = MountedVolume(id: "different-card", name: "NIKON", mountURL: fixture.plan.scan.volume.mountURL)
-            try await engine.resume(sessionID: session.id, sourceVolume: differentVolume, control: CopyControl()) { _ in }
+            _ = try await engine.resume(sessionID: session.id, sourceVolume: differentVolume, control: CopyControl()) { _ in }
         }
     }
 

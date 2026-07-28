@@ -8,6 +8,33 @@ struct MountedVolume: Identifiable, Hashable, Sendable {
 
 struct NikonFlashMetadata: Hashable, Sendable {
     var values: [String: String] = [:]
+    var normalized: NormalizedNikonFlash?
+}
+
+enum FlashControlKind: Hashable, Sendable { case ttl, manual }
+enum FlashCurtainMode: Hashable, Sendable { case front, rear, redEye }
+enum FlashIlluminationArea: Hashable, Sendable { case entireFrame, backgroundOnly }
+
+struct NormalizedFlashUnit: Hashable, Sendable {
+    let kind: FlashControlKind
+    let cameraCompensation: Double
+    let unitCompensation: Double
+    let manualPower: String?
+}
+
+struct NormalizedFlashGroup: Hashable, Sendable {
+    let label: String
+    let unit: NormalizedFlashUnit
+}
+
+struct NormalizedNikonFlash: Hashable, Sendable {
+    let master: NormalizedFlashUnit
+    let groups: [NormalizedFlashGroup]
+    let wireless: Bool
+    let curtainMode: FlashCurtainMode
+    let illuminationArea: FlashIlluminationArea
+    let bounce: Bool
+    let wideAdapter: Bool
 }
 
 struct NikonMetadata: Hashable, Sendable {
@@ -132,11 +159,58 @@ struct ImportPlan: Hashable, Sendable {
 }
 
 enum ImportSessionStatus: String, Hashable, Sendable {
-    case copying, paused, recoverable, awaitingMetadata, completed, failed, discarded
+    case copying, paused, recoverable, awaitingMetadata, processingMetadata, metadataRecoverable, completed, failed, discarded
 }
 
 enum ImportAttemptStatus: String, Hashable, Sendable {
-    case planned, copying, copyVerified, metadataPending, complete, recoverable, failed
+    case planned, copying, copyVerified, metadataPending, metadataProcessing, metadataRecoverable, complete, recoverable, failed
+}
+
+enum SidecarBaseline: String, Hashable, Sendable { case existingSidecar, embeddedXMP, minimalPacket }
+enum MetadataStatus: String, Hashable, Sendable { case processing, complete, recoverable }
+enum MetadataFailureStage: String, Hashable, Sendable, LocalizedError {
+    case ownership, extraction, merge, write, parse, readBack, validation, persistence
+    var errorDescription: String? { "Metadata processing failed during \(rawValue)." }
+}
+
+struct MetadataOutcome: Identifiable, Hashable, Sendable {
+    let id: String
+    let attemptID: String
+    let status: MetadataStatus
+    let sidecarURL: URL?
+    let sidecarForExtension: String?
+    let baseline: SidecarBaseline?
+    let embeddedXMPFound: Bool
+    let cameraDefaultsPreserved: Bool
+    let existingEditsPreserved: Bool
+    let hlgDetected: Bool
+    let hlgEvidence: String?
+    let flashMetadataWritten: Bool
+    let validationSummary: String?
+    let exifToolVersion: String?
+    let configVersion: String?
+    let failureStage: MetadataFailureStage?
+    let lastError: String?
+
+    init(id: String, attemptID: String, status: MetadataStatus, sidecarURL: URL?, sidecarForExtension: String?,
+         baseline: SidecarBaseline?, embeddedXMPFound: Bool, cameraDefaultsPreserved: Bool,
+         existingEditsPreserved: Bool, hlgDetected: Bool, hlgEvidence: String?, flashMetadataWritten: Bool,
+         validationSummary: String?, exifToolVersion: String? = nil, configVersion: String? = nil,
+         failureStage: MetadataFailureStage?, lastError: String?) {
+        self.id = id; self.attemptID = attemptID; self.status = status; self.sidecarURL = sidecarURL
+        self.sidecarForExtension = sidecarForExtension; self.baseline = baseline
+        self.embeddedXMPFound = embeddedXMPFound; self.cameraDefaultsPreserved = cameraDefaultsPreserved
+        self.existingEditsPreserved = existingEditsPreserved; self.hlgDetected = hlgDetected
+        self.hlgEvidence = hlgEvidence; self.flashMetadataWritten = flashMetadataWritten
+        self.validationSummary = validationSummary; self.exifToolVersion = exifToolVersion
+        self.configVersion = configVersion; self.failureStage = failureStage; self.lastError = lastError
+    }
+}
+
+struct MetadataProgress: Hashable, Sendable {
+    let currentFile: String
+    let completedFiles: Int
+    let totalFiles: Int
 }
 
 enum CopyInterruptionReason: String, Hashable, Sendable, LocalizedError {
@@ -221,4 +295,12 @@ protocol ImportHistorySeeding: Sendable {
 
 protocol FileChecksumCalculating: Sendable {
     func sha256(of fileURL: URL) async throws -> String
+}
+
+protocol MetadataStatePersisting: Sendable {
+    func beginMetadata(attemptID: String) async throws
+    func completeMetadata(_ outcome: MetadataOutcome, checksum: String) async throws
+    func failMetadata(_ outcome: MetadataOutcome) async throws
+    func loadMetadataOutcome(attemptID: String) async throws -> MetadataOutcome?
+    func loadMetadataRecoverableSessions() async throws -> [CopySessionRecord]
 }

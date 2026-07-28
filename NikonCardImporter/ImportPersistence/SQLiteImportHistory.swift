@@ -86,6 +86,15 @@ actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
                 source_fingerprint TEXT NOT NULL, partial_path TEXT NOT NULL,
                 updated_at REAL NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS metadata_outcomes (
+                id TEXT PRIMARY KEY, attempt_id TEXT NOT NULL UNIQUE REFERENCES import_attempts(id) ON DELETE CASCADE,
+                status TEXT NOT NULL, sidecar_path TEXT, sidecar_for_extension TEXT, baseline TEXT,
+                embedded_xmp_found INTEGER NOT NULL DEFAULT 0, camera_defaults_preserved INTEGER NOT NULL DEFAULT 0,
+                existing_edits_preserved INTEGER NOT NULL DEFAULT 0, hlg_detected INTEGER NOT NULL DEFAULT 0,
+                hlg_evidence TEXT, flash_metadata_written INTEGER NOT NULL DEFAULT 0,
+                validation_summary TEXT, exiftool_version TEXT, config_version TEXT,
+                failure_stage TEXT, last_error TEXT, completed_at REAL
+            );
             """)
     }
 

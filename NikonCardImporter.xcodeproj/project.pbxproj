@@ -22,6 +22,10 @@
 		100000000000000000000013 /* NikonFlash.config in Resources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000014 /* NikonFlash.config */; };
 		100000000000000000000014 /* SQLiteCopyState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000015 /* SQLiteCopyState.swift */; };
 		100000000000000000000015 /* RecoverableCopyEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000016 /* RecoverableCopyEngine.swift */; };
+		100000000000000000000016 /* NikonFlashFormatter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000017 /* NikonFlashFormatter.swift */; };
+		100000000000000000000017 /* SQLiteMetadataState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000018 /* SQLiteMetadataState.swift */; };
+		100000000000000000000018 /* LightroomXMPPipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000019 /* LightroomXMPPipeline.swift */; };
+		100000000000000000000019 /* Milestone3Tests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000020 /* Milestone3Tests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -51,6 +55,10 @@
 		200000000000000000000014 /* NikonFlash.config */ = {isa = PBXFileReference; lastKnownFileType = text; path = NikonFlash.config; sourceTree = "<group>"; };
 		200000000000000000000015 /* SQLiteCopyState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SQLiteCopyState.swift; sourceTree = "<group>"; };
 		200000000000000000000016 /* RecoverableCopyEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecoverableCopyEngine.swift; sourceTree = "<group>"; };
+		200000000000000000000017 /* NikonFlashFormatter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NikonFlashFormatter.swift; sourceTree = "<group>"; };
+		200000000000000000000018 /* SQLiteMetadataState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SQLiteMetadataState.swift; sourceTree = "<group>"; };
+		200000000000000000000019 /* LightroomXMPPipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LightroomXMPPipeline.swift; sourceTree = "<group>"; };
+		200000000000000000000020 /* Milestone3Tests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Milestone3Tests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -63,14 +71,14 @@
 		700000000000000000000002 /* NikonCardImporter */ = {isa = PBXGroup; children = (700000000000000000000003 /* App */, 700000000000000000000004 /* AppUI */, 700000000000000000000005 /* ImportDomain */, 700000000000000000000006 /* ImportPersistence */, 700000000000000000000007 /* CardInfrastructure */, 700000000000000000000008 /* CopyInfrastructure */, 700000000000000000000009 /* MetadataInfrastructure */, 700000000000000000000010 /* XMPInfrastructure */, 700000000000000000000011 /* Resources */); path = NikonCardImporter; sourceTree = "<group>"; };
 		700000000000000000000003 /* App */ = {isa = PBXGroup; children = (200000000000000000000001 /* NikonCardImporterApp.swift */, ); path = App; sourceTree = "<group>"; };
 		700000000000000000000004 /* AppUI */ = {isa = PBXGroup; children = (200000000000000000000002 /* MainWindowView.swift */, 200000000000000000000013 /* ImportDashboardModel.swift */, ); path = AppUI; sourceTree = "<group>"; };
-		700000000000000000000005 /* ImportDomain */ = {isa = PBXGroup; children = (200000000000000000000006 /* ImportModels.swift */, 200000000000000000000007 /* ImportPlanner.swift */, ); path = ImportDomain; sourceTree = "<group>"; };
-		700000000000000000000006 /* ImportPersistence */ = {isa = PBXGroup; children = (200000000000000000000011 /* SQLiteImportHistory.swift */, 200000000000000000000012 /* HistorySeeder.swift */, 200000000000000000000015 /* SQLiteCopyState.swift */, ); path = ImportPersistence; sourceTree = "<group>"; };
+		700000000000000000000005 /* ImportDomain */ = {isa = PBXGroup; children = (200000000000000000000006 /* ImportModels.swift */, 200000000000000000000007 /* ImportPlanner.swift */, 200000000000000000000017 /* NikonFlashFormatter.swift */, ); path = ImportDomain; sourceTree = "<group>"; };
+		700000000000000000000006 /* ImportPersistence */ = {isa = PBXGroup; children = (200000000000000000000011 /* SQLiteImportHistory.swift */, 200000000000000000000012 /* HistorySeeder.swift */, 200000000000000000000015 /* SQLiteCopyState.swift */, 200000000000000000000018 /* SQLiteMetadataState.swift */, ); path = ImportPersistence; sourceTree = "<group>"; };
 		700000000000000000000007 /* CardInfrastructure */ = {isa = PBXGroup; children = (200000000000000000000009 /* CardMonitor.swift */, 200000000000000000000010 /* CardScanner.swift */, ); path = CardInfrastructure; sourceTree = "<group>"; };
 		700000000000000000000008 /* CopyInfrastructure */ = {isa = PBXGroup; children = (200000000000000000000016 /* RecoverableCopyEngine.swift */, ); path = CopyInfrastructure; sourceTree = "<group>"; };
 		700000000000000000000009 /* MetadataInfrastructure */ = {isa = PBXGroup; children = (200000000000000000000008 /* NikonMetadataReader.swift */, ); path = MetadataInfrastructure; sourceTree = "<group>"; };
-		700000000000000000000010 /* XMPInfrastructure */ = {isa = PBXGroup; children = (); path = XMPInfrastructure; sourceTree = "<group>"; };
+		700000000000000000000010 /* XMPInfrastructure */ = {isa = PBXGroup; children = (200000000000000000000019 /* LightroomXMPPipeline.swift */, ); path = XMPInfrastructure; sourceTree = "<group>"; };
 		700000000000000000000011 /* Resources */ = {isa = PBXGroup; children = (200000000000000000000014 /* NikonFlash.config */, ); path = Resources; sourceTree = "<group>"; };
-		700000000000000000000012 /* NikonCardImporterTests */ = {isa = PBXGroup; children = (200000000000000000000003 /* NikonCardImporterTests.swift */, ); path = NikonCardImporterTests; sourceTree = "<group>"; };
+		700000000000000000000012 /* NikonCardImporterTests */ = {isa = PBXGroup; children = (200000000000000000000003 /* NikonCardImporterTests.swift */, 200000000000000000000020 /* Milestone3Tests.swift */, ); path = NikonCardImporterTests; sourceTree = "<group>"; };
 		700000000000000000000013 /* Products */ = {isa = PBXGroup; children = (200000000000000000000004 /* NikonCardImporter.app */, 200000000000000000000005 /* NikonCardImporterTests.xctest */, ); name = Products; sourceTree = "<group>"; };
 /* End PBXGroup section */
 
@@ -89,8 +97,8 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
-		900000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000001 /* NikonCardImporterApp.swift in Sources */, 100000000000000000000002 /* MainWindowView.swift in Sources */, 100000000000000000000005 /* ImportModels.swift in Sources */, 100000000000000000000006 /* ImportPlanner.swift in Sources */, 100000000000000000000007 /* NikonMetadataReader.swift in Sources */, 100000000000000000000008 /* CardMonitor.swift in Sources */, 100000000000000000000009 /* CardScanner.swift in Sources */, 100000000000000000000010 /* SQLiteImportHistory.swift in Sources */, 100000000000000000000011 /* HistorySeeder.swift in Sources */, 100000000000000000000012 /* ImportDashboardModel.swift in Sources */, 100000000000000000000014 /* SQLiteCopyState.swift in Sources */, 100000000000000000000015 /* RecoverableCopyEngine.swift in Sources */); runOnlyForDeploymentPostprocessing = 0; };
-		900000000000000000000002 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000003 /* NikonCardImporterTests.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
+		900000000000000000000001 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000001 /* NikonCardImporterApp.swift in Sources */, 100000000000000000000002 /* MainWindowView.swift in Sources */, 100000000000000000000005 /* ImportModels.swift in Sources */, 100000000000000000000006 /* ImportPlanner.swift in Sources */, 100000000000000000000007 /* NikonMetadataReader.swift in Sources */, 100000000000000000000008 /* CardMonitor.swift in Sources */, 100000000000000000000009 /* CardScanner.swift in Sources */, 100000000000000000000010 /* SQLiteImportHistory.swift in Sources */, 100000000000000000000011 /* HistorySeeder.swift in Sources */, 100000000000000000000012 /* ImportDashboardModel.swift in Sources */, 100000000000000000000014 /* SQLiteCopyState.swift in Sources */, 100000000000000000000015 /* RecoverableCopyEngine.swift in Sources */, 100000000000000000000016 /* NikonFlashFormatter.swift in Sources */, 100000000000000000000017 /* SQLiteMetadataState.swift in Sources */, 100000000000000000000018 /* LightroomXMPPipeline.swift in Sources */); runOnlyForDeploymentPostprocessing = 0; };
+		900000000000000000000002 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (100000000000000000000003 /* NikonCardImporterTests.swift in Sources */, 100000000000000000000019 /* Milestone3Tests.swift in Sources */, ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */

@@ -10,8 +10,10 @@ final class ImportDashboardModel {
         case scanning(MountedVolume)
         case preview(ImportPlan)
         case copying(CopyProgress)
+        case processingMetadata(MetadataProgress)
         case paused(CopySessionRecord, CopyInterruptionReason)
         case recoverable(CopySessionRecord, CopyInterruptionReason)
+        case metadataRecoverable(CopySessionRecord, MetadataOutcome)
         case completed(CopySessionRecord)
         case failed(String)
     }
@@ -25,6 +27,7 @@ final class ImportDashboardModel {
     @ObservationIgnored private let seeder: HistorySeeder?
     @ObservationIgnored private let tempRoot: URL
     @ObservationIgnored private let copyEngine: RecoverableCopyEngine?
+    @ObservationIgnored private let metadataPipeline: NEFMetadataPipeline?
     @ObservationIgnored private let copyControl = CopyControl()
     @ObservationIgnored private let capacityChecker: any DestinationCapacityChecking
     @ObservationIgnored private let startupError: String?
@@ -37,6 +40,7 @@ final class ImportDashboardModel {
         seeder: HistorySeeder?,
         tempRoot: URL,
         copyEngine: RecoverableCopyEngine? = nil,
+        metadataPipeline: NEFMetadataPipeline? = nil,
         capacityChecker: any DestinationCapacityChecking = SystemDestinationCapacityChecker(),
         startupError: String? = nil,
         initialState: State = .preparingHistory,
@@ -48,6 +52,7 @@ final class ImportDashboardModel {
         self.seeder = seeder
         self.tempRoot = tempRoot
         self.copyEngine = copyEngine
+        self.metadataPipeline = metadataPipeline
         self.capacityChecker = capacityChecker
         self.startupError = startupError
         self.state = initialState
@@ -69,13 +74,15 @@ final class ImportDashboardModel {
                 .appendingPathComponent("Nikon Card Importer", isDirectory: true)
                 .appendingPathComponent("ImportHistory.sqlite")
             let history = try SQLiteImportHistory(databaseURL: databaseURL)
+            let writer = LightroomXMPWriter(extractor: metadata)
             return ImportDashboardModel(
                 monitor: monitor,
                 scanner: scanner,
                 planner: ImportPlanner(history: history, destinationRoot: tempRoot),
                 seeder: HistorySeeder(history: history, metadataReader: metadata),
                 tempRoot: tempRoot,
-                copyEngine: RecoverableCopyEngine(persistence: history)
+                copyEngine: RecoverableCopyEngine(persistence: history),
+                metadataPipeline: NEFMetadataPipeline(reader: metadata, writer: writer, persistence: history)
             )
         } catch {
             let unavailable = UnavailableImportHistory(message: error.localizedDescription)
@@ -99,7 +106,11 @@ final class ImportDashboardModel {
         do {
             state = .preparingHistory
             try await seeder?.seedIfNeeded(from: tempRoot)
-            if let recovered = try await copyEngine?.recoverableSessions().first {
+            if let recovered = try await metadataPipeline?.recoverableSessions().first,
+               let attempt = recovered.attempts.first(where: { $0.status == .metadataRecoverable || $0.status == .metadataProcessing || $0.status == .copyVerified }) {
+                let outcome = try await metadataPipeline?.outcome(attemptID: attempt.id) ?? MetadataOutcome(id: UUID().uuidString, attemptID: attempt.id, status: .recoverable, sidecarURL: nil, sidecarForExtension: nil, baseline: nil, embeddedXMPFound: false, cameraDefaultsPreserved: false, existingEditsPreserved: false, hlgDetected: false, hlgEvidence: nil, flashMetadataWritten: false, validationSummary: nil, failureStage: .persistence, lastError: "Metadata processing was interrupted.")
+                state = .metadataRecoverable(recovered, outcome)
+            } else if let recovered = try await copyEngine?.recoverableSessions().first {
                 state = .recoverable(recovered, recovered.attempts.compactMap(\.lastError).first ?? .processInterrupted)
             }
         } catch {
@@ -136,7 +147,7 @@ final class ImportDashboardModel {
             let result = try await copyEngine.start(plan: plan, control: copyControl) { [weak self] progress in
                 await MainActor.run { self?.state = .copying(progress) }
             }
-            present(result)
+            await present(result)
         } catch {
             state = .failed(error.localizedDescription)
         }
@@ -154,7 +165,7 @@ final class ImportDashboardModel {
             let result = try await copyEngine.resume(sessionID: session.id, sourceVolume: sourceVolume, control: copyControl) { [weak self] progress in
                 await MainActor.run { self?.state = .copying(progress) }
             }
-            present(result)
+            await present(result)
         } catch { state = .recoverable(session, (error as? CopyInterruptionReason) ?? .sourceMismatch) }
     }
 
@@ -171,6 +182,8 @@ final class ImportDashboardModel {
     func canResume(_ session: CopySessionRecord) -> Bool {
         currentVolume?.id == session.sourceVolumeID
     }
+
+    func retryMetadata(_ session: CopySessionRecord) async { await processMetadata(session) }
 
     func refreshCardAvailability() async { await refreshDetectedCard() }
 
@@ -190,7 +203,7 @@ final class ImportDashboardModel {
             return
         }
         switch state {
-        case .copying, .completed: return
+        case .copying, .processingMetadata, .metadataRecoverable, .completed: return
         default: break
         }
         do {
@@ -225,11 +238,30 @@ final class ImportDashboardModel {
         catch { hasSufficientSpace = false }
     }
 
-    private func present(_ result: CopyRunResult) {
+    private func present(_ result: CopyRunResult) async {
         switch result {
-        case let .completed(session): state = .completed(session)
+        case let .completed(session):
+            if session.status == .awaitingMetadata { await processMetadata(session) }
+            else { state = .completed(session) }
         case let .paused(session, reason): state = .paused(session, reason)
         case let .recoverable(session, reason): state = .recoverable(session, reason)
+        }
+    }
+
+    private func processMetadata(_ session: CopySessionRecord) async {
+        guard let metadataPipeline else { state = .failed("Metadata pipeline is unavailable."); return }
+        let total = session.attempts.count { $0.item.file.fileType.caseInsensitiveCompare("NEF") == .orderedSame && $0.status != .complete }
+        state = .processingMetadata(MetadataProgress(currentFile: "Preparing metadata", completedFiles: 0, totalFiles: total))
+        do {
+            switch try await metadataPipeline.process(sessionID: session.id, progress: { [weak self] progress in
+                await MainActor.run { self?.state = .processingMetadata(progress) }
+            }) {
+            case let .completed(updated): state = .completed(updated)
+            case let .recoverable(updated, outcome): state = .metadataRecoverable(updated, outcome)
+            }
+        } catch {
+            let outcome = MetadataOutcome(id: UUID().uuidString, attemptID: session.attempts.first(where: { $0.status == .copyVerified || $0.status == .metadataRecoverable })?.id ?? "", status: .recoverable, sidecarURL: nil, sidecarForExtension: nil, baseline: nil, embeddedXMPFound: false, cameraDefaultsPreserved: false, existingEditsPreserved: false, hlgDetected: false, hlgEvidence: nil, flashMetadataWritten: false, validationSummary: nil, failureStage: .persistence, lastError: error.localizedDescription)
+            state = .metadataRecoverable(session, outcome)
         }
     }
 

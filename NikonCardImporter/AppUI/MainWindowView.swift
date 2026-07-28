@@ -22,10 +22,14 @@ struct MainWindowView: View {
                     planPreview(plan)
                 case let .copying(progress):
                     copyProgress(progress)
+                case let .processingMetadata(progress):
+                    metadataProgress(progress)
                 case let .paused(session, reason):
                     recoveryView(session: session, reason: reason, paused: true)
                 case let .recoverable(session, reason):
                     recoveryView(session: session, reason: reason, paused: false)
+                case let .metadataRecoverable(session, outcome):
+                    metadataRecoveryView(session: session, outcome: outcome)
                 case let .completed(session):
                     completionView(session)
                 case let .failed(message):
@@ -242,11 +246,35 @@ struct MainWindowView: View {
         }.padding(32).frame(maxWidth: 680)
     }
 
+    private func metadataProgress(_ progress: MetadataProgress) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Label("Processing NEF metadata", systemImage: "doc.badge.gearshape").font(.title2.weight(.semibold))
+            Text(progress.currentFile)
+            ProgressView(value: Double(progress.completedFiles), total: Double(max(1, progress.totalFiles)))
+            Text("\(progress.completedFiles) of \(progress.totalFiles) sidecars committed").foregroundStyle(.secondary)
+        }.padding(32).frame(maxWidth: 680)
+    }
+
+    private func metadataRecoveryView(session: CopySessionRecord, outcome: MetadataOutcome) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label("Metadata is recoverable", systemImage: "doc.badge.exclamationmark").font(.title2.weight(.semibold))
+            Text(outcome.lastError ?? "Metadata processing did not complete.").foregroundStyle(.secondary)
+            LabeledContent("Failing stage", value: outcome.failureStage?.rawValue ?? "unknown")
+            if let sidecar = outcome.sidecarURL {
+                Text(sidecar.path).font(.caption).textSelection(.enabled)
+                Button("Reveal Sidecar Location") { NSWorkspace.shared.activateFileViewerSelecting([sidecar]) }
+                    .buttonStyle(.bordered)
+            }
+            Text("The verified NEF remains intact. Retry reads only the destination original and does not require the card.").font(.caption)
+            Button("Retry Metadata") { Task { await model.retryMetadata(session) } }.buttonStyle(.borderedProminent)
+        }.padding(32).frame(maxWidth: 680)
+    }
+
     private func completionView(_ session: CopySessionRecord) -> some View {
         ContentUnavailableView(
-            session.status == .awaitingMetadata ? "Originals verified" : "Copy complete",
+            "Import complete",
             systemImage: "checkmark.circle",
-            description: Text(session.status == .awaitingMetadata ? "NEF originals are verified; metadata completion is intentionally outside this milestone." : session.destinationURL.path)
+            description: Text(session.destinationURL.path)
         )
     }
 }
