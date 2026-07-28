@@ -163,6 +163,304 @@ struct MetadataAndPersistenceTests {
     }
 }
 
+struct RecoverableCopyEngineTests {
+    @Test
+    func rejectsEmptyPlanWithoutCreatingDestination() async throws {
+        let fixture = try CopyFixture(fileType: "JPG", bytes: 12)
+        defer { fixture.remove() }
+        let emptyPlan = ImportPlan(scan: fixture.plan.scan, items: [], requiredBytes: 0, destinationPreview: fixture.destination)
+        let engine = RecoverableCopyEngine(persistence: fixture.history, capacityChecker: FixedCapacity())
+
+        await #expect(throws: CopyInterruptionReason.self) {
+            try await engine.start(plan: emptyPlan, control: CopyControl()) { _ in }
+        }
+        #expect(!FileManager.default.fileExists(atPath: fixture.destination.path))
+    }
+
+    @Test
+    func preservesRelativePathUsesPartialThenAtomicRenameAndCompletesJPEG() async throws {
+        let fixture = try CopyFixture(fileType: "JPG", bytes: 19)
+        defer { fixture.remove() }
+        let engine = RecoverableCopyEngine(persistence: fixture.history, capacityChecker: FixedCapacity(), chunkSize: 4)
+
+        let result = try await engine.start(plan: fixture.plan, control: CopyControl()) { _ in }
+        guard case let .completed(session) = result, let attempt = session.attempts.first else {
+            Issue.record("Expected a completed copy session")
+            return
+        }
+
+        #expect(attempt.destinationURL.path.hasSuffix("100NIKON/NESTED/fixture.JPG"))
+        #expect(FileManager.default.fileExists(atPath: attempt.destinationURL.path))
+        #expect(!FileManager.default.fileExists(atPath: attempt.partialURL.path))
+        #expect(try Data(contentsOf: attempt.destinationURL) == Data(contentsOf: fixture.source))
+        #expect(attempt.status == .complete)
+        #expect(try await fixture.history.containsCompleted(fixture.primaryIdentity))
+    }
+
+    @Test
+    func pauseCreatesDurableCheckpointResumeFinishesAndClosesHandles() async throws {
+        let fixture = try CopyFixture(fileType: "JPG", bytes: 31)
+        defer { fixture.remove() }
+        let control = CopyControl()
+        await control.requestPause()
+        let engine = RecoverableCopyEngine(persistence: fixture.history, capacityChecker: FixedCapacity(), chunkSize: 5)
+
+        let paused = try await engine.start(plan: fixture.plan, control: control) { _ in }
+        guard case let .paused(session, reason) = paused, let attempt = session.attempts.first else {
+            Issue.record("Expected a paused session")
+            return
+        }
+        #expect(reason == .paused)
+        let checkpoint = try await fixture.history.loadCheckpoint(attemptID: attempt.id)
+        #expect(checkpoint?.copiedBytes == 5)
+        let writableHandle = try FileHandle(forWritingTo: attempt.partialURL)
+        try writableHandle.close()
+
+        let resumed = try await engine.resume(sessionID: session.id, sourceVolume: fixture.plan.scan.volume, control: control) { _ in }
+        guard case let .completed(completed) = resumed else {
+            Issue.record("Expected resumed session to complete")
+            return
+        }
+        #expect(completed.attempts.first?.status == .complete)
+        #expect(try Data(contentsOf: completed.attempts[0].destinationURL) == Data(contentsOf: fixture.source))
+    }
+
+    @Test
+    func cancellationPreservesRecoverablePartialAndReleasesIt() async throws {
+        let fixture = try CopyFixture(fileType: "JPG", bytes: 23)
+        defer { fixture.remove() }
+        let control = CopyControl()
+        await control.requestCancel()
+        let engine = RecoverableCopyEngine(persistence: fixture.history, capacityChecker: FixedCapacity(), chunkSize: 4)
+
+        let result = try await engine.start(plan: fixture.plan, control: control) { _ in }
+        guard case let .recoverable(session, reason) = result, let attempt = session.attempts.first else {
+            Issue.record("Expected cancelled work to be recoverable")
+            return
+        }
+        #expect(reason == .cancelled)
+        #expect(FileManager.default.fileExists(atPath: attempt.partialURL.path))
+        let handle = try FileHandle(forWritingTo: attempt.partialURL)
+        try handle.close()
+    }
+
+    @Test
+    func discardFinalizesParentSessionAndIsNotRediscoveredAfterRelaunch() async throws {
+        let fixture = try CopyFixture(fileType: "JPG", bytes: 23)
+        defer { fixture.remove() }
+        let control = CopyControl()
+        await control.requestCancel()
+        let engine = RecoverableCopyEngine(persistence: fixture.history, capacityChecker: FixedCapacity(), chunkSize: 4)
+
+        let result = try await engine.start(plan: fixture.plan, control: control) { _ in }
+        guard case let .recoverable(session, _) = result, let partial = session.attempts.first?.partialURL else {
+            Issue.record("Expected a recoverable session before discard")
+            return
+        }
+        #expect(FileManager.default.fileExists(atPath: partial.path))
+
+        try await engine.discard(session)
+
+        #expect(!FileManager.default.fileExists(atPath: partial.path))
+        #expect(try await engine.recoverableSessions().isEmpty)
+        let finalized = try await fixture.history.loadSession(id: session.id)
+        #expect(finalized?.status == .discarded)
+        #expect(finalized?.attempts.isEmpty == true)
+    }
+
+    @Test(arguments: [
+        FailureScenario(point: .sourceRead, threshold: 4, expected: .sourceReadFailure),
+        FailureScenario(point: .destinationWrite, threshold: 4, expected: .destinationWriteFailure),
+        FailureScenario(point: .verification, threshold: 0, expected: .checksumMismatch)
+    ])
+    func injectedFailuresRemainRecoverable(scenario: FailureScenario) async throws {
+        let fixture = try CopyFixture(fileType: "JPG", bytes: 17)
+        defer { fixture.remove() }
+        let engine = RecoverableCopyEngine(
+            persistence: fixture.history,
+            capacityChecker: FixedCapacity(),
+            failureInjector: ThresholdFailure(point: scenario.point, threshold: scenario.threshold),
+            chunkSize: 4
+        )
+
+        let result = try await engine.start(plan: fixture.plan, control: CopyControl()) { _ in }
+        guard case let .recoverable(session, reason) = result, let attempt = session.attempts.first else {
+            Issue.record("Expected recoverable injected failure")
+            return
+        }
+        #expect(reason == scenario.expected)
+        #expect(attempt.status == .recoverable)
+        #expect(FileManager.default.fileExists(atPath: attempt.partialURL.path))
+        #expect(!FileManager.default.fileExists(atPath: attempt.destinationURL.path))
+    }
+
+    @Test
+    func refusesUnrelatedDestinationCollisionWithoutOverwriting() async throws {
+        let fixture = try CopyFixture(fileType: "JPG", bytes: 15)
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.destination, withIntermediateDirectories: true)
+        let session = try await fixture.history.createSession(for: fixture.plan, destination: fixture.destination)
+        let finalURL = try #require(session.attempts.first?.destinationURL)
+        let unrelated = Data("unrelated".utf8)
+        try FileManager.default.createDirectory(at: finalURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try unrelated.write(to: finalURL)
+        let engine = RecoverableCopyEngine(persistence: fixture.history, capacityChecker: FixedCapacity(), chunkSize: 4)
+
+        let result = try await engine.resume(sessionID: session.id, sourceVolume: fixture.plan.scan.volume, control: CopyControl()) { _ in }
+        guard case let .recoverable(_, reason) = result else {
+            Issue.record("Expected collision recovery state")
+            return
+        }
+        #expect(reason == .destinationCollision)
+        #expect(try Data(contentsOf: finalURL) == unrelated)
+    }
+
+    @Test
+    func copyAgainIsAuditedAndNEFStopsAtCopyVerified() async throws {
+        let fixture = try CopyFixture(fileType: "NEF", bytes: 21, disposition: .copyAgain)
+        defer { fixture.remove() }
+        let engine = RecoverableCopyEngine(persistence: fixture.history, capacityChecker: FixedCapacity(), chunkSize: 4)
+
+        let result = try await engine.start(plan: fixture.plan, control: CopyControl()) { _ in }
+        guard case let .completed(session) = result, let attempt = session.attempts.first else {
+            Issue.record("Expected NEF original copy to finish")
+            return
+        }
+        #expect(session.status == .awaitingMetadata)
+        #expect(attempt.item.disposition == .copyAgain)
+        #expect(attempt.status == .copyVerified)
+        #expect(attempt.finalSHA256 != nil)
+        #expect(!(try await fixture.history.containsCompleted(fixture.primaryIdentity)))
+    }
+
+    @Test
+    func resumeRejectsDifferentCardIdentity() async throws {
+        let fixture = try CopyFixture(fileType: "JPG", bytes: 11)
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.destination, withIntermediateDirectories: true)
+        let session = try await fixture.history.createSession(for: fixture.plan, destination: fixture.destination)
+        let engine = RecoverableCopyEngine(persistence: fixture.history, capacityChecker: FixedCapacity())
+
+        await #expect(throws: CopyInterruptionReason.self) {
+            let differentVolume = MountedVolume(id: "different-card", name: "NIKON", mountURL: fixture.plan.scan.volume.mountURL)
+            try await engine.resume(sessionID: session.id, sourceVolume: differentVolume, control: CopyControl()) { _ in }
+        }
+    }
+
+    @Test
+    func resumeRejectsMissingSourceEvenWhenVolumeIdentityMatches() async throws {
+        let fixture = try CopyFixture(fileType: "JPG", bytes: 11)
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.destination, withIntermediateDirectories: true)
+        let session = try await fixture.history.createSession(for: fixture.plan, destination: fixture.destination)
+        try FileManager.default.removeItem(at: fixture.source)
+        let engine = RecoverableCopyEngine(persistence: fixture.history, capacityChecker: FixedCapacity())
+
+        await #expect(throws: CopyInterruptionReason.self) {
+            try await engine.resume(sessionID: session.id, sourceVolume: fixture.plan.scan.volume, control: CopyControl()) { _ in }
+        }
+    }
+
+    @Test
+    @MainActor
+    func pausedStateRefreshDisablesResumeAfterCardRemoval() async throws {
+        let fixture = try CopyFixture(fileType: "JPG", bytes: 11)
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.destination, withIntermediateDirectories: true)
+        let session = try await fixture.history.createSession(for: fixture.plan, destination: fixture.destination)
+        let engine = RecoverableCopyEngine(persistence: fixture.history, capacityChecker: FixedCapacity())
+        let model = ImportDashboardModel(
+            monitor: CardMonitor(provider: FixtureVolumeProvider(volumes: [])),
+            scanner: CardScanner(metadataReader: RecordingMetadataReader(metadata: [:])),
+            planner: ImportPlanner(history: fixture.history, destinationRoot: fixture.root),
+            seeder: nil,
+            tempRoot: fixture.root,
+            copyEngine: engine,
+            capacityChecker: FixedCapacity(),
+            initialState: .paused(session, .paused),
+            initialVolume: fixture.plan.scan.volume
+        )
+
+        #expect(model.canResume(session))
+        await model.refreshCardAvailability()
+        #expect(!model.canResume(session))
+        guard case .paused = model.state else {
+            Issue.record("Card availability refresh should preserve the paused recovery screen")
+            return
+        }
+    }
+
+    @Test
+    func relaunchDiscoveryResumesUncheckpointedPartialFromZero() async throws {
+        let fixture = try CopyFixture(fileType: "JPG", bytes: 18)
+        defer { fixture.remove() }
+        try FileManager.default.createDirectory(at: fixture.destination, withIntermediateDirectories: true)
+        let session = try await fixture.history.createSession(for: fixture.plan, destination: fixture.destination)
+        let partial = try #require(session.attempts.first?.partialURL)
+        try FileManager.default.createDirectory(at: partial.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data(repeating: 255, count: 12).write(to: partial)
+        let engine = RecoverableCopyEngine(persistence: fixture.history, capacityChecker: FixedCapacity(), chunkSize: 4)
+
+        let recovered = try await engine.recoverableSessions()
+        #expect(recovered.map(\.id) == [session.id])
+        let result = try await engine.resume(sessionID: session.id, sourceVolume: fixture.plan.scan.volume, control: CopyControl()) { _ in }
+        guard case let .completed(completed) = result else {
+            Issue.record("Expected recovered session to complete")
+            return
+        }
+        #expect(try Data(contentsOf: completed.attempts[0].destinationURL) == Data(contentsOf: fixture.source))
+    }
+}
+
+struct FailureScenario: Sendable {
+    let point: CopyFailurePoint
+    let threshold: Int64
+    let expected: CopyInterruptionReason
+}
+
+private struct ThresholdFailure: CopyFailureInjecting {
+    let point: CopyFailurePoint
+    let threshold: Int64
+
+    func shouldFail(at point: CopyFailurePoint, copiedBytes: Int64) -> Bool {
+        self.point == point && copiedBytes >= threshold
+    }
+}
+
+private struct FixedCapacity: DestinationCapacityChecking {
+    func availableBytes(at url: URL) throws -> Int64 { .max }
+}
+
+private struct CopyFixture {
+    let root: URL
+    let source: URL
+    let destination: URL
+    let plan: ImportPlan
+    let history: SQLiteImportHistory
+    let primaryIdentity: PrimaryCaptureIdentity
+    let volumeID = "fixture-nikon-card"
+
+    init(fileType: String, bytes: Int, disposition: ImportDisposition = .new) throws {
+        root = try makeTemporaryDirectory()
+        let card = root.appendingPathComponent("Card", isDirectory: true)
+        let folder = card.appendingPathComponent("DCIM/100NIKON/NESTED", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        source = folder.appendingPathComponent("fixture.\(fileType)")
+        try Data((0..<bytes).map { UInt8($0 % 251) }).write(to: source)
+        destination = root.appendingPathComponent("TEMP/2026-07-27", isDirectory: true)
+        primaryIdentity = PrimaryCaptureIdentity(cameraSerialNumber: "3001234", shutterCount: 42, fileType: fileType)
+        let metadata = fixtureMetadata(fileType: fileType, shutter: 42)
+        let file = ScannedFile(sourceURL: source, dcimRelativePath: "100NIKON/NESTED/fixture.\(fileType)", byteCount: Int64(bytes), metadata: metadata)
+        let volume = MountedVolume(id: volumeID, name: "NIKON Z8", mountURL: card)
+        let scan = CardScan(volume: volume, dcimURL: card.appendingPathComponent("DCIM"), files: [file])
+        let item = PlannedImportItem(file: file, disposition: disposition, attentionReason: nil)
+        plan = ImportPlan(scan: scan, items: [item], requiredBytes: ImportPlan.estimatedRequiredBytes(for: [file]), destinationPreview: destination)
+        history = try SQLiteImportHistory(databaseURL: root.appendingPathComponent("history.sqlite"))
+    }
+
+    func remove() { try? FileManager.default.removeItem(at: root) }
+}
+
 private actor RecordingMetadataReader: NikonMetadataReading {
     private let metadata: [URL: NikonMetadata]
     private var recorded: Set<URL> = []

@@ -2,6 +2,7 @@ import SwiftUI
 
 struct MainWindowView: View {
     @State private var model = ImportDashboardModel.live()
+    @State private var pendingDiscard: CopySessionRecord?
 
     var body: some View {
         NavigationStack {
@@ -19,6 +20,14 @@ struct MainWindowView: View {
                     progressView(title: "Scanning \(volume.name)", detail: "Reading file identity and Nikon metadata")
                 case let .preview(plan):
                     planPreview(plan)
+                case let .copying(progress):
+                    copyProgress(progress)
+                case let .paused(session, reason):
+                    recoveryView(session: session, reason: reason, paused: true)
+                case let .recoverable(session, reason):
+                    recoveryView(session: session, reason: reason, paused: false)
+                case let .completed(session):
+                    completionView(session)
                 case let .failed(message):
                     ContentUnavailableView(
                         "Unable to prepare import plan",
@@ -38,6 +47,13 @@ struct MainWindowView: View {
         }
         .frame(minWidth: 820, minHeight: 560)
         .task { await model.monitorCards() }
+        .confirmationDialog("Discard partial import?", isPresented: Binding(get: { pendingDiscard != nil }, set: { if !$0 { pendingDiscard = nil } }), titleVisibility: .visible) {
+            Button("Discard Partial Import", role: .destructive) {
+                if let session = pendingDiscard { Task { await model.discardPartialSession(session) } }
+                pendingDiscard = nil
+            }
+            Button("Keep for Recovery", role: .cancel) { pendingDiscard = nil }
+        } message: { Text("This deletes only this session’s partial files and checkpoints. Verified originals are retained.") }
     }
 
     private func progressView(title: String, detail: String) -> some View {
@@ -70,6 +86,9 @@ struct MainWindowView: View {
                     Spacer()
                     Label("Read-only preview", systemImage: "eye")
                         .foregroundStyle(.secondary)
+                    Button("Copy") { Task { await model.startCopy() } }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(plan.copyItems.isEmpty || !model.hasSufficientSpace)
                 }
 
                 LazyVStack(spacing: 0) {
@@ -110,7 +129,10 @@ struct MainWindowView: View {
             }
             GridRow {
                 summary("Needs attention", value: plan.needsAttentionCount.formatted())
+                summary("Copy Again", value: plan.copyAgainCount.formatted())
                 summary("Files on card", value: ByteCountFormatter.string(fromByteCount: plan.scan.totalBytes, countStyle: .file))
+            }
+            GridRow {
                 summary("Estimated space", value: ByteCountFormatter.string(fromByteCount: plan.requiredBytes, countStyle: .file))
             }
         }
@@ -140,6 +162,14 @@ struct MainWindowView: View {
                 .foregroundStyle(.secondary)
             Text(label(for: item.disposition))
                 .frame(width: 112, alignment: .trailing)
+            if item.disposition == .previouslyImported || item.disposition == .copyAgain {
+                Toggle("Copy Again", isOn: Binding(
+                    get: { item.disposition == .copyAgain },
+                    set: { _ in Task { await model.toggleCopyAgain(itemID: item.id) } }
+                ))
+                .toggleStyle(.checkbox)
+                .fixedSize()
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -149,6 +179,7 @@ struct MainWindowView: View {
         switch disposition {
         case .new: "New"
         case .previouslyImported: "Previous"
+        case .copyAgain: "Copy Again"
         case .needsAttention: "Needs attention"
         }
     }
@@ -157,6 +188,7 @@ struct MainWindowView: View {
         switch disposition {
         case .new: "plus.circle.fill"
         case .previouslyImported: "checkmark.circle.fill"
+        case .copyAgain: "arrow.clockwise.circle.fill"
         case .needsAttention: "exclamationmark.triangle.fill"
         }
     }
@@ -165,7 +197,56 @@ struct MainWindowView: View {
         switch disposition {
         case .new: .blue
         case .previouslyImported: .green
+        case .copyAgain: .purple
         case .needsAttention: .orange
         }
+    }
+
+    private func copyProgress(_ progress: CopyProgress) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Text(progress.currentFile).font(.title2.weight(.semibold))
+            ProgressView(value: Double(progress.currentFileBytes), total: Double(max(1, progress.currentFileTotalBytes)))
+            ProgressView(value: Double(progress.copiedBytes), total: Double(max(1, progress.totalBytes)))
+            HStack {
+                Text("\(progress.completedFiles) completed")
+                Text("\(progress.skippedFiles) skipped")
+                Text("\(progress.failedFiles) failed")
+                Spacer()
+                Text("\(ByteCountFormatter.string(fromByteCount: progress.copiedBytes, countStyle: .file)) of \(ByteCountFormatter.string(fromByteCount: progress.totalBytes, countStyle: .file))")
+            }.foregroundStyle(.secondary)
+            HStack {
+                Button("Pause") { Task { await model.pauseCopy() } }
+                Button("Cancel", role: .destructive) { Task { await model.cancelCopy() } }
+            }
+        }.padding(32).frame(maxWidth: 720)
+    }
+
+    private func recoveryView(session: CopySessionRecord, reason: CopyInterruptionReason, paused: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label(paused ? "Import paused" : "Import is recoverable", systemImage: "arrow.clockwise.circle")
+                .font(.title2.weight(.semibold))
+            Text(reason.localizedDescription).foregroundStyle(.secondary)
+            if let attempt = session.attempts.first(where: { $0.status == .recoverable || $0.status == .copying || $0.status == .failed }) {
+                Text(attempt.item.file.dcimRelativePath)
+                ProgressView(value: Double(attempt.copiedBytes), total: Double(max(1, attempt.item.file.byteCount)))
+                Text("Durable checkpoint: \(ByteCountFormatter.string(fromByteCount: attempt.copiedBytes, countStyle: .file))")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text("Matching card: \(session.sourceVolumeID)").font(.caption)
+            HStack {
+                Button("Resume") { Task { await model.resumeCopy(session) } }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!model.canResume(session))
+                Button("Discard Partial Import", role: .destructive) { pendingDiscard = session }
+            }
+        }.padding(32).frame(maxWidth: 680)
+    }
+
+    private func completionView(_ session: CopySessionRecord) -> some View {
+        ContentUnavailableView(
+            session.status == .awaitingMetadata ? "Originals verified" : "Copy complete",
+            systemImage: "checkmark.circle",
+            description: Text(session.status == .awaitingMetadata ? "NEF originals are verified; metadata completion is intentionally outside this milestone." : session.destinationURL.path)
+        )
     }
 }

@@ -44,7 +44,7 @@ struct ImportPlanner: Sendable {
         }
 
         let newFiles = items.filter { $0.disposition == .new }.map(\.file)
-        let requiredBytes = estimatedRequiredBytes(for: newFiles)
+        let requiredBytes = ImportPlan.estimatedRequiredBytes(for: newFiles)
         let destination = newFiles.isEmpty ? nil : destinationRoot.appendingPathComponent(Self.folderName(for: now()), isDirectory: true)
 
         return ImportPlan(
@@ -110,14 +110,6 @@ struct ImportPlanner: Sendable {
         )
     }
 
-    private func estimatedRequiredBytes(for files: [ScannedFile]) -> Int64 {
-        guard !files.isEmpty else { return 0 }
-        let originals = files.reduce(Int64(0)) { $0 + $1.byteCount }
-        let estimatedSidecars = Int64(files.count(where: { $0.fileType.caseInsensitiveCompare("NEF") == .orderedSame })) * 262_144
-        let safetyReserve = max(Int64(67_108_864), (originals + estimatedSidecars) / 20)
-        return originals + estimatedSidecars + safetyReserve
-    }
-
     private static func folderName(for date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
@@ -133,4 +125,3 @@ private extension String {
         return trimmed.isEmpty ? nil : trimmed
     }
 }
-

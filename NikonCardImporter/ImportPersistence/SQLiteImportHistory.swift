@@ -14,7 +14,7 @@ enum ImportHistoryError: LocalizedError {
 }
 
 actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
-    private var database: OpaquePointer?
+    var database: OpaquePointer?
 
     init(databaseURL: URL) throws {
         try FileManager.default.createDirectory(
@@ -61,6 +61,31 @@ actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
             CREATE INDEX IF NOT EXISTS capture_assets_fallback_candidates
             ON capture_assets(capture_timestamp, capture_subseconds, file_type, byte_count)
             WHERE completion_state = 'complete';
+            """)
+        try Self.execute(handle, sql: """
+            CREATE TABLE IF NOT EXISTS import_sessions (
+                id TEXT PRIMARY KEY, source_volume_id TEXT NOT NULL,
+                source_volume_name TEXT NOT NULL, destination_path TEXT NOT NULL,
+                status TEXT NOT NULL, planned_bytes INTEGER NOT NULL, skipped_files INTEGER NOT NULL DEFAULT 0,
+                created_at REAL NOT NULL, last_error TEXT
+            );
+            CREATE TABLE IF NOT EXISTS import_attempts (
+                id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES import_sessions(id) ON DELETE CASCADE,
+                source_path TEXT NOT NULL, relative_path TEXT NOT NULL,
+                destination_path TEXT NOT NULL, partial_path TEXT NOT NULL,
+                expected_bytes INTEGER NOT NULL, file_type TEXT NOT NULL,
+                camera_serial TEXT, shutter_count INTEGER, capture_timestamp TEXT,
+                capture_subseconds TEXT NOT NULL DEFAULT '', copy_again INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL, copied_bytes INTEGER NOT NULL DEFAULT 0,
+                final_sha256 TEXT, last_error TEXT,
+                UNIQUE(session_id, relative_path)
+            );
+            CREATE TABLE IF NOT EXISTS copy_checkpoints (
+                attempt_id TEXT PRIMARY KEY REFERENCES import_attempts(id) ON DELETE CASCADE,
+                copied_bytes INTEGER NOT NULL, expected_bytes INTEGER NOT NULL,
+                source_fingerprint TEXT NOT NULL, partial_path TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            );
             """)
     }
 
@@ -153,7 +178,7 @@ actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
         guard sqlite3_step(statement) == SQLITE_DONE else { throw currentError() }
     }
 
-    private func prepare(_ sql: String) throws -> OpaquePointer {
+    func prepare(_ sql: String) throws -> OpaquePointer {
         guard let database else { throw ImportHistoryError.open("Database is closed") }
         var statement: OpaquePointer?
         guard sqlite3_prepare_v2(database, sql, -1, &statement, nil) == SQLITE_OK, let statement else {
@@ -162,24 +187,24 @@ actor SQLiteImportHistory: ImportHistoryQuerying, ImportHistorySeeding {
         return statement
     }
 
-    private func bind(_ value: String, to index: Int32, in statement: OpaquePointer) {
+    func bind(_ value: String, to index: Int32, in statement: OpaquePointer) {
         sqlite3_bind_text(statement, index, value, -1, unsafeBitCast(-1, to: sqlite3_destructor_type.self))
     }
 
-    private func bindOptional(_ value: String?, to index: Int32, in statement: OpaquePointer) {
+    func bindOptional(_ value: String?, to index: Int32, in statement: OpaquePointer) {
         if let value { bind(value, to: index, in: statement) } else { sqlite3_bind_null(statement, index) }
     }
 
-    private func text(at index: Int32, in statement: OpaquePointer) -> String? {
+    func text(at index: Int32, in statement: OpaquePointer) -> String? {
         guard let value = sqlite3_column_text(statement, index) else { return nil }
         return String(cString: value)
     }
 
-    private func currentError() -> ImportHistoryError {
+    func currentError() -> ImportHistoryError {
         ImportHistoryError.statement(database.map { String(cString: sqlite3_errmsg($0)) } ?? "Database is closed")
     }
 
-    private static func execute(_ database: OpaquePointer, sql: String) throws {
+    static func execute(_ database: OpaquePointer, sql: String) throws {
         guard sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
             throw ImportHistoryError.statement(String(cString: sqlite3_errmsg(database)))
         }
