@@ -6,7 +6,7 @@ The authoritative UML and sequence documents are:
 - `Documentation/Nikon-Card-Import-Sequence.mmd`
 - `Documentation/Nikon-Card-Copy-Recovery-Sequence.mmd`
 
-This application stages originals for Adobe Lightroom CC/Desktop and cloud synchronization. Lightroom Classic catalogs and plugins are outside the architecture.
+This application stages originals for local browsing in Adobe Lightroom CC/Desktop. Any later Copy to Cloud action is outside the application and acceptance workflow; Lightroom Classic catalogs and plugins are also outside the architecture.
 
 ## Module boundaries
 

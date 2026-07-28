@@ -102,17 +102,17 @@ Evidence: banner/diagnostics, acknowledgement, plan and destination preview, pro
 
 ## Stage D — Lightroom CC/Desktop metadata verification
 
-1. Inspect staged sidecars before Lightroom import.
+1. Inspect staged sidecars before opening the staged originals in Lightroom Local.
 2. For SDR NEF, verify Purple label and neutral new-sidecar initialization without unwanted crop/develop resets.
 3. For BT.2100 HLG NEF, verify `aux:IsMergedHDR=True`, `crs:HDREditMode=1`, required new-sidecar versions, and retained camera-default `crd` fields.
 4. For the NEF/HIF pair, verify NEF ownership selection and exact HIF-sidecar invariance.
 5. Verify `AltTextAccessibility` and `ExtDescrAccessibility` are `rdf:Alt` language alternatives with `xml:lang="x-default"`; confirm two-line wireless flash text round-trips.
-6. Import the approved scratch files into Lightroom CC/Desktop and confirm Purple label, HLG behavior without a Legacy Settings warning, and expected accessibility text.
-7. Rescan the same source and verify completed files are skipped. Select Copy Again for one approved file and verify deliberate reimport is audited.
+6. Browse the approved scratch files through Lightroom CC/Desktop's Local source and confirm Purple label, HLG behavior without a Legacy Settings warning, and expected accessibility text. Do not use Copy to Cloud or otherwise import the files into Lightroom's cloud library.
+7. Rescan the same source and verify completed files are skipped. Select Copy Again for one approved file and verify the deliberate additional local copy is audited.
 
 Expected: Lightroom CC/Desktop recognizes the managed metadata while existing unrelated edits remain intact. The second scan prevents duplicates and Copy Again remains explicit.
 
-Rollback/recovery: remove only the test imports from Lightroom if desired according to the acceptance plan. Do not use app history forgetting as a file-deletion mechanism; it never deletes staged files.
+Rollback/recovery: close Lightroom without using Copy to Cloud or any import command. Do not use app history forgetting as a file-deletion mechanism; it never deletes staged files.
 
 Evidence: before/after sidecar hashes for HIF, focused XMP property excerpts, Lightroom CC/Desktop screenshots, second-scan plan, and Copy Again history row.
 
