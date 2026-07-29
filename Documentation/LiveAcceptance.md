@@ -107,7 +107,7 @@ Evidence: banner/diagnostics, acknowledgement, plan and destination preview, pro
 3. For BT.2100 HLG NEF, verify the `HLG` keyword is present, Lightroom HDR activation fields were not added, and camera-default `crd` fields were retained.
 4. For the NEF/HIF pair, verify NEF ownership selection and exact HIF-sidecar invariance.
 5. Verify `AltTextAccessibility` and `ExtDescrAccessibility` are `rdf:Alt` language alternatives with `xml:lang="x-default"`; confirm two-line wireless flash text round-trips.
-6. For normalized Nikon flash files with definitive standard EXIF return status, verify return detected adds `flash_ok`, return not detected adds `flash_misfire`, and no-return-status/non-normalized files add neither keyword.
+6. For files with normalized Nikon flash metadata, verify `flash` is present regardless of return-light status and the former `flash_ok` and `flash_misfire` keywords are absent. A file without normalized Nikon flash metadata receives no flash keyword.
 7. Browse the approved scratch files through Lightroom CC/Desktop's Local source and confirm labels remain unmanaged, existing keywords remain intact, BT.2100 files show the `HLG` keyword without importer-generated HDR activation, and flash/accessibility metadata is correct. Do not use Copy to Cloud or otherwise import the files into Lightroom's cloud library.
 8. Rescan the same source and verify completed files are skipped. Select Copy Again for one approved file and verify the deliberate additional local copy is audited.
 

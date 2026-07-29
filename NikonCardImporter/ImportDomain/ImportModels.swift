@@ -9,27 +9,6 @@ struct MountedVolume: Identifiable, Hashable, Sendable {
 struct NikonFlashMetadata: Hashable, Sendable {
     var values: [String: String] = [:]
     var normalized: NormalizedNikonFlash?
-
-    var returnStatus: FlashReturnStatus? {
-        guard normalized != nil, let rawFlash = Int(values["Flash"] ?? "") else { return nil }
-        return switch (rawFlash >> 1) & 0x03 {
-        case 0x03: .detected
-        case 0x02: .notDetected
-        default: nil
-        }
-    }
-}
-
-enum FlashReturnStatus: Hashable, Sendable {
-    case detected
-    case notDetected
-
-    var keyword: String {
-        switch self {
-        case .detected: "flash_ok"
-        case .notDetected: "flash_misfire"
-        }
-    }
 }
 
 enum FlashControlKind: Hashable, Sendable { case ttl, manual }

@@ -112,7 +112,21 @@ struct XMPKeywordBag {
         guard !keywords.contains(where: { $0.caseInsensitiveCompare(keyword) == .orderedSame }) else { return }
         keywords.append(keyword)
 
+        try replaceValues(keywords, in: document, description: description)
+    }
+
+    static func remove(_ keywordsToRemove: [String], from document: XMLDocument, description: XMLElement) throws {
+        let removals = Set(keywordsToRemove.map { $0.lowercased() })
+        let existing = try values(in: document)
+        let retained = existing.filter { !removals.contains($0.lowercased()) }
+        guard retained.count != existing.count else { return }
+
+        try replaceValues(retained, in: document, description: description)
+    }
+
+    private static func replaceValues(_ keywords: [String], in document: XMLDocument, description: XMLElement) throws {
         for node in try subjectNodes(in: document) { node.detach() }
+        guard !keywords.isEmpty else { return }
         let subject = XMLElement(name: "dc:subject")
         let bag = XMLElement(name: "rdf:Bag")
         for value in keywords {
@@ -196,8 +210,8 @@ actor LightroomXMPWriter {
         let hlg = metadata.colorSpace?.caseInsensitiveCompare("BT.2100") == .orderedSame
         let evidence = hlg ? "ColorSpace=BT.2100" : (metadata.pictureControlName?.localizedCaseInsensitiveContains("HLG") == true ? "PictureControlName supporting-only" : "none")
         let flash = flashFormatter.format(metadata.flash.normalized)
-        let flashReturnKeyword = metadata.flash.returnStatus?.keyword
-        do { try merge(document, isNew: !existing, hlg: hlg, flashReturnKeyword: flashReturnKeyword, flash: flash) }
+        let hasFlashMetadata = metadata.flash.normalized != nil
+        do { try merge(document, isNew: !existing, hlg: hlg, hasFlashMetadata: hasFlashMetadata, flash: flash) }
         catch { throw MetadataPipelineError(stage: .merge, message: error.localizedDescription) }
 
         let crdAfter = try semanticValues(document, namespace: Self.crd)
@@ -238,9 +252,11 @@ actor LightroomXMPWriter {
                 throw MetadataPipelineError(stage: .validation, message: "BT.2100 NEF sidecar is missing the HLG keyword.")
             }
         }
-        if let flashReturnKeyword {
-            guard try XMPKeywordBag.contains(flashReturnKeyword, in: validated) else {
-                throw MetadataPipelineError(stage: .validation, message: "NEF sidecar is missing the flash-return keyword.")
+        if hasFlashMetadata {
+            guard try XMPKeywordBag.contains("flash", in: validated),
+                  !(try XMPKeywordBag.contains("flash_ok", in: validated)),
+                  !(try XMPKeywordBag.contains("flash_misfire", in: validated)) else {
+                throw MetadataPipelineError(stage: .validation, message: "NEF sidecar has invalid managed flash keywords.")
             }
         }
         for (url, before) in protectedHashes where try sha256(url) != before {
@@ -260,7 +276,7 @@ actor LightroomXMPWriter {
         _ document: XMLDocument,
         isNew: Bool,
         hlg: Bool,
-        flashReturnKeyword: String?,
+        hasFlashMetadata: Bool,
         flash: NikonFlashFormatter.Output?
     ) throws {
         let description = try ensureDescription(document)
@@ -271,7 +287,10 @@ actor LightroomXMPWriter {
         }
         for (name, value) in fields { try set(document, description: description, qualifiedName: name, value: value) }
         if hlg { try XMPKeywordBag.add("HLG", to: document, description: description) }
-        if let flashReturnKeyword { try XMPKeywordBag.add(flashReturnKeyword, to: document, description: description) }
+        if hasFlashMetadata {
+            try XMPKeywordBag.remove(["flash_ok", "flash_misfire"], from: document, description: description)
+            try XMPKeywordBag.add("flash", to: document, description: description)
+        }
         if let flash {
             try XMPLangAlt.set(document, description: description, qualifiedName: "Iptc4xmpCore:AltTextAccessibility", localName: "AltTextAccessibility", value: flash.altText)
             try XMPLangAlt.set(document, description: description, qualifiedName: "Iptc4xmpCore:ExtDescrAccessibility", localName: "ExtDescrAccessibility", value: flash.extendedDescription)
@@ -379,9 +398,11 @@ struct ReconciledNEFValidator: Sendable {
                 throw MetadataPipelineError(stage: .validation, message: "BT.2100 NEF sidecar is missing the HLG keyword.")
             }
         }
-        if let flashReturnKeyword = metadata.flash.returnStatus?.keyword {
-            guard try XMPKeywordBag.contains(flashReturnKeyword, in: document) else {
-                throw MetadataPipelineError(stage: .validation, message: "NEF sidecar is missing the flash-return keyword.")
+        if metadata.flash.normalized != nil {
+            guard try XMPKeywordBag.contains("flash", in: document),
+                  !(try XMPKeywordBag.contains("flash_ok", in: document)),
+                  !(try XMPKeywordBag.contains("flash_misfire", in: document)) else {
+                throw MetadataPipelineError(stage: .validation, message: "NEF sidecar has invalid managed flash keywords.")
             }
         }
         return resolution.targetURL

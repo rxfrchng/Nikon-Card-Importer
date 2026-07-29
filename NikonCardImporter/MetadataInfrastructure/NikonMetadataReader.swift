@@ -37,7 +37,7 @@ enum NikonMetadataReaderError: LocalizedError {
 
 struct ExifToolJSONDecoder: Sendable {
     private static let flashKeys = [
-        "Flash", "FlashSetting", "FlashType", "FlashSource", "ExternalFlashFirmware",
+        "FlashSetting", "FlashType", "FlashSource", "ExternalFlashFirmware",
         "ExternalFlashFlags", "FlashCommanderMode", "FlashControlMode",
         "FlashCompensation", "FlashExposureComp", "FlashExposureCompArea",
         "FlashPowerCode0301", "FlashGroupAControlMode",
@@ -242,7 +242,7 @@ actor ExifToolNikonMetadataReader: NikonMetadataReading, EmbeddedXMPExtracting, 
             "-json", "-charset", "filename=UTF8",
             "-FileType", "-Model", "-SerialNumber", "-ShutterCount#",
             "-DateTimeOriginal", "-SubSecTimeOriginal", "-ColorSpace",
-            "-PictureControlName", "-Flash#", "-FlashSetting", "-FlashType",
+            "-PictureControlName", "-FlashSetting", "-FlashType",
             "-FlashSource#", "-ExternalFlashFirmware", "-ExternalFlashFlags#",
             "-FlashCommanderMode#", "-FlashControlMode#", "-FlashCompensation#",
             "-FlashExposureComp#", "-FlashExposureCompArea", "-FlashPowerCode0301#",
