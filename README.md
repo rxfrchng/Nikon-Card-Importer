@@ -10,11 +10,11 @@ Milestones 1–4 provide:
 
 - read-only Nikon volume detection and `DCIM` validation;
 - supported-file enumeration with DCIM-relative paths and exclusion of `NC_FLLST.DAT` and `._*`;
-- batched ExifTool identity, BT.2100 color-space, and Nikon flash metadata reads;
+- batched ExifTool identity, BT.2100 color-space, Nikon flash metadata, and standard EXIF flash-return reads;
 - import planning against persistent SQLite history, including checksum-confirmed fallback identity and audited Copy Again;
 - resumable `.partial` copies, SHA-256 verification, atomic original commits, pause/cancel, and recovery;
 - packet-preserving NEF sidecar selection and atomic XMP writes for Lightroom CC/Desktop;
-- preserved existing labels, an `HLG` keyword for Nikon BT.2100 captures without Lightroom HDR activation, structured IPTC accessibility language alternatives, and compact Nikon flash descriptions;
+- preserved existing labels and keywords, an `HLG` keyword for Nikon BT.2100 captures without Lightroom HDR activation, `flash_ok`/`flash_misfire` keywords for normalized Nikon flash captures with definitive EXIF return status, structured IPTC accessibility language alternatives, and compact Nikon flash descriptions;
 - metadata-only recovery from the verified destination NEF without rereading the card;
 - transactional finalization, exact-volume Disk Arbitration unmount/eject, persisted eject attempts, retry, and Finish Without Ejecting;
 - searchable/filterable import history, safe history forgetting, and idempotent TEMP reconciliation.
@@ -25,7 +25,7 @@ Milestone 5 adds release preflight, explicit production/test/preview composition
 
 - macOS 15 or later and Xcode with the macOS 15 SDK or later.
 - ExifTool installed and executable at `/usr/local/bin/exiftool`, `/opt/homebrew/bin/exiftool`, or `/usr/bin/exiftool`.
-- `NikonCardImporter/Resources/NikonFlash.config` included in the application Resources build phase.
+- `NikonCardImporter/Resources/NikonFlash.config` and the `Assets.xcassets` app icon catalog included in the application Resources build phase.
 - A writable Pictures directory. The app stages imports below `~/Pictures/TEMP`.
 - Writable Application Support storage for `ImportHistory.sqlite`.
 - Removable Volumes access when macOS requests it during an authorized production card scan.

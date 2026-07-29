@@ -290,6 +290,51 @@ struct LightroomXMPWriterTests {
         #expect(try XMPKeywordBag.values(in: document) == ["Travel", "Portrait", "HLG"])
     }
 
+    @Test
+    func flashReturnKeywordsRequireNormalizedNikonFlashAndPreserveExistingKeywords() async throws {
+        let root = try m3Temp(); defer { try? FileManager.default.removeItem(at: root) }
+        let normalized = NormalizedNikonFlash(
+            master: NormalizedFlashUnit(kind: .ttl, cameraCompensation: 0, unitCompensation: 0, manualPower: nil),
+            groups: [], wireless: false, curtainMode: .front, illuminationArea: .entireFrame,
+            bounce: false, wideAdapter: false
+        )
+
+        let detectedNEF = root.appendingPathComponent("detected.NEF")
+        try Data("nef".utf8).write(to: detectedNEF)
+        let detectedSidecar = root.appendingPathComponent("detected.xmp")
+        try Data("""
+        <x:xmpmeta xmlns:x='adobe:ns:meta/' xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>
+          <rdf:RDF><rdf:Description xmlns:photoshop='http://ns.adobe.com/photoshop/1.0/' xmlns:dc='http://purl.org/dc/elements/1.1/' photoshop:SidecarForExtension='NEF'>
+            <dc:subject><rdf:Bag><rdf:li>Travel</rdf:li></rdf:Bag></dc:subject>
+          </rdf:Description></rdf:RDF>
+        </x:xmpmeta>
+        """.utf8).write(to: detectedSidecar)
+        _ = try await LightroomXMPWriter(extractor: M3MetadataProvider(packet: nil)).process(
+            nefURL: detectedNEF,
+            metadata: m3Metadata(colorSpace: "BT.2100", flashValues: ["Flash": "15"], normalizedFlash: normalized)
+        )
+        let detectedDocument = try XMLDocument(data: Data(contentsOf: detectedSidecar))
+        #expect(try XMPKeywordBag.values(in: detectedDocument) == ["Travel", "HLG", "flash_ok"])
+
+        let missedNEF = root.appendingPathComponent("missed.NEF")
+        try Data("nef".utf8).write(to: missedNEF)
+        let missedResult = try await LightroomXMPWriter(extractor: M3MetadataProvider(packet: nil)).process(
+            nefURL: missedNEF,
+            metadata: m3Metadata(flashValues: ["Flash": "13"], normalizedFlash: normalized)
+        )
+        let missedDocument = try XMLDocument(data: Data(contentsOf: missedResult.sidecarURL))
+        #expect(try XMPKeywordBag.values(in: missedDocument) == ["flash_misfire"])
+
+        let unsupportedNEF = root.appendingPathComponent("unsupported.NEF")
+        try Data("nef".utf8).write(to: unsupportedNEF)
+        let unsupportedResult = try await LightroomXMPWriter(extractor: M3MetadataProvider(packet: nil)).process(
+            nefURL: unsupportedNEF,
+            metadata: m3Metadata(flashValues: ["Flash": "15"])
+        )
+        let unsupportedDocument = try XMLDocument(data: Data(contentsOf: unsupportedResult.sidecarURL))
+        #expect(try XMPKeywordBag.values(in: unsupportedDocument).isEmpty)
+    }
+
     @Test(arguments: [XMPFailurePoint.extraction, .write, .parse, .readBack, .validation])
     func injectedFailuresLeaveExistingSidecarsUnchanged(point: XMPFailurePoint) async throws {
         let root = try m3Temp(); defer { try? FileManager.default.removeItem(at: root) }
@@ -322,7 +367,7 @@ struct NikonFlashFormatterTests {
         #expect(!arguments.contains("-ColorSpace#"))
         #expect(arguments.contains("-FlashExposureCompArea"))
         #expect(!arguments.contains("-FlashExposureCompArea#"))
-        for rawTag in ["-ShutterCount#", "-FlashSource#", "-ExternalFlashFlags#", "-FlashCommanderMode#", "-FlashControlMode#", "-FlashCompensation#", "-FlashExposureComp#", "-FlashPowerCode0301#", "-FlashGroupACompensation0301#", "-FlashGroupBCompensation0301#", "-FlashGroupCCompensation0301#"] {
+        for rawTag in ["-ShutterCount#", "-Flash#", "-FlashSource#", "-ExternalFlashFlags#", "-FlashCommanderMode#", "-FlashControlMode#", "-FlashCompensation#", "-FlashExposureComp#", "-FlashPowerCode0301#", "-FlashGroupACompensation0301#", "-FlashGroupBCompensation0301#", "-FlashGroupCCompensation0301#"] {
             #expect(arguments.contains(rawTag))
         }
     }
@@ -332,6 +377,7 @@ struct NikonFlashFormatterTests {
         let records: [[String: Any]] = ["Background Only", 1].enumerated().map { index, area in
             ["SourceFile": "/fixture/flash-\(index).NEF", "FileType": "NEF", "Model": "NIKON Z 8",
              "ColorSpace": "BT.2100", "FlashSource": 1, "ExternalFlashFirmware": "1.00",
+             "Flash": index == 0 ? 15 : 13,
              "FlashCommanderMode": 0, "FlashControlMode": 1, "FlashCompensation": 0,
              "FlashExposureComp": 0, "FlashExposureCompArea": area, "FlashSetting": "Front Curtain",
              "ExternalFlashFlags": 0]
@@ -345,7 +391,17 @@ struct NikonFlashFormatterTests {
             let flash = try #require(metadata.flash.normalized)
             #expect(flash.illuminationArea == .backgroundOnly)
             #expect(NikonFlashFormatter().format(flash)?.extendedDescription == "FrontC(B)")
+            #expect(metadata.flash.values["Flash"] == (index == 0 ? "15" : "13"))
+            #expect(metadata.flash.returnStatus == (index == 0 ? .detected : .notDetected))
+            #expect(metadata.flash.returnStatus?.keyword == (index == 0 ? "flash_ok" : "flash_misfire"))
         }
+    }
+
+    @Test
+    func flashReturnBitsWithoutNormalizedNikonFlashDoNotCreateAKeyword() {
+        #expect(NikonFlashMetadata(values: ["Flash": "15"], normalized: nil).returnStatus == nil)
+        #expect(NikonFlashMetadata(values: ["Flash": "13"], normalized: nil).returnStatus == nil)
+        #expect(NikonFlashMetadata(values: ["Flash": "1"], normalized: m3NormalizedFlash()).returnStatus == nil)
     }
 
     @Test
@@ -479,6 +535,14 @@ private struct M3PipelineFixture {
 
 private func m3Metadata(model: String = "NIKON Z 8", colorSpace: String = "sRGB", pictureControl: String = "Neutral", flashValues: [String: String] = [:], normalizedFlash: NormalizedNikonFlash? = nil) -> NikonMetadata {
     NikonMetadata(fileType: "NEF", cameraModel: model, cameraSerialNumber: "3001234", shutterCount: 42, captureTimestamp: "2026:07:27 12:00:00", captureSubseconds: "12", colorSpace: colorSpace, pictureControlName: pictureControl, flash: NikonFlashMetadata(values: flashValues, normalized: normalizedFlash))
+}
+
+private func m3NormalizedFlash() -> NormalizedNikonFlash {
+    NormalizedNikonFlash(
+        master: NormalizedFlashUnit(kind: .ttl, cameraCompensation: 0, unitCompensation: 0, manualPower: nil),
+        groups: [], wireless: false, curtainMode: .front, illuminationArea: .entireFrame,
+        bounce: false, wideAdapter: false
+    )
 }
 
 private func m3Value(_ localName: String, in document: XMLDocument) throws -> String? {

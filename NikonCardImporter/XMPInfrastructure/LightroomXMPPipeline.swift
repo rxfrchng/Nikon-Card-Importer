@@ -196,7 +196,8 @@ actor LightroomXMPWriter {
         let hlg = metadata.colorSpace?.caseInsensitiveCompare("BT.2100") == .orderedSame
         let evidence = hlg ? "ColorSpace=BT.2100" : (metadata.pictureControlName?.localizedCaseInsensitiveContains("HLG") == true ? "PictureControlName supporting-only" : "none")
         let flash = flashFormatter.format(metadata.flash.normalized)
-        do { try merge(document, isNew: !existing, hlg: hlg, flash: flash) }
+        let flashReturnKeyword = metadata.flash.returnStatus?.keyword
+        do { try merge(document, isNew: !existing, hlg: hlg, flashReturnKeyword: flashReturnKeyword, flash: flash) }
         catch { throw MetadataPipelineError(stage: .merge, message: error.localizedDescription) }
 
         let crdAfter = try semanticValues(document, namespace: Self.crd)
@@ -237,6 +238,11 @@ actor LightroomXMPWriter {
                 throw MetadataPipelineError(stage: .validation, message: "BT.2100 NEF sidecar is missing the HLG keyword.")
             }
         }
+        if let flashReturnKeyword {
+            guard try XMPKeywordBag.contains(flashReturnKeyword, in: validated) else {
+                throw MetadataPipelineError(stage: .validation, message: "NEF sidecar is missing the flash-return keyword.")
+            }
+        }
         for (url, before) in protectedHashes where try sha256(url) != before {
             throw MetadataPipelineError(stage: .validation, message: "An HIF-owned sidecar changed.")
         }
@@ -250,7 +256,13 @@ actor LightroomXMPWriter {
                               hlgDetected: hlg, hlgEvidence: evidence, flashMetadataWritten: flash != nil)
     }
 
-    private func merge(_ document: XMLDocument, isNew: Bool, hlg: Bool, flash: NikonFlashFormatter.Output?) throws {
+    private func merge(
+        _ document: XMLDocument,
+        isNew: Bool,
+        hlg: Bool,
+        flashReturnKeyword: String?,
+        flash: NikonFlashFormatter.Output?
+    ) throws {
         let description = try ensureDescription(document)
         for (prefix, uri) in Self.namespaces { if description.namespaces?.contains(where: { $0.name == prefix }) != true { description.addNamespace(XMLNode.namespace(withName: prefix, stringValue: uri) as! XMLNode) } }
         var fields = [("photoshop:SidecarForExtension", "NEF")]
@@ -259,6 +271,7 @@ actor LightroomXMPWriter {
         }
         for (name, value) in fields { try set(document, description: description, qualifiedName: name, value: value) }
         if hlg { try XMPKeywordBag.add("HLG", to: document, description: description) }
+        if let flashReturnKeyword { try XMPKeywordBag.add(flashReturnKeyword, to: document, description: description) }
         if let flash {
             try XMPLangAlt.set(document, description: description, qualifiedName: "Iptc4xmpCore:AltTextAccessibility", localName: "AltTextAccessibility", value: flash.altText)
             try XMPLangAlt.set(document, description: description, qualifiedName: "Iptc4xmpCore:ExtDescrAccessibility", localName: "ExtDescrAccessibility", value: flash.extendedDescription)
@@ -364,6 +377,11 @@ struct ReconciledNEFValidator: Sendable {
         if metadata.colorSpace?.caseInsensitiveCompare("BT.2100") == .orderedSame {
             guard try XMPKeywordBag.contains("HLG", in: document) else {
                 throw MetadataPipelineError(stage: .validation, message: "BT.2100 NEF sidecar is missing the HLG keyword.")
+            }
+        }
+        if let flashReturnKeyword = metadata.flash.returnStatus?.keyword {
+            guard try XMPKeywordBag.contains(flashReturnKeyword, in: document) else {
+                throw MetadataPipelineError(stage: .validation, message: "NEF sidecar is missing the flash-return keyword.")
             }
         }
         return resolution.targetURL
