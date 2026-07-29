@@ -256,7 +256,7 @@ struct Milestone4ReconciliationTests {
     }
 
     @Test
-    func historicalHLGNEFReceivesLightroomHDRActivation() async throws {
+    func historicalBT2100NEFReceivesHLGKeywordWithoutHDRActivation() async throws {
         let metadata = NikonMetadata(fileType: "NEF", cameraModel: "NIKON Z 8", cameraSerialNumber: "3001234", shutterCount: 72, captureTimestamp: "2026:07:28 00:00:00", captureSubseconds: "01", colorSpace: "BT.2100", pictureControlName: "Camera HLG Standard", flash: NikonFlashMetadata())
         let fixture = try M4HistoricalNEFFixture(name: "hlg", metadata: metadata)
         defer { fixture.remove() }
@@ -264,10 +264,12 @@ struct Milestone4ReconciliationTests {
         let report = try await HistorySeeder(history: fixture.history, metadataReader: fixture.reader, xmpWriter: LightroomXMPWriter(extractor: M4NoEmbeddedXMP())).reconcile(from: fixture.tempRoot)
         let sidecar = fixture.nef.deletingPathExtension().appendingPathExtension("xmp")
         let text = try String(contentsOf: sidecar, encoding: .utf8)
+        let document = try XMLDocument(data: Data(contentsOf: sidecar))
 
         #expect(report.assetsAccepted == 1)
-        #expect(text.contains("IsMergedHDR=\"True\"") || text.contains("IsMergedHDR='True'"))
-        #expect(text.contains("HDREditMode=\"1\"") || text.contains("HDREditMode='1'"))
+        #expect(try XMPKeywordBag.values(in: document) == ["HLG"])
+        #expect(!text.contains("IsMergedHDR"))
+        #expect(!text.contains("HDREditMode"))
     }
 
     @Test(arguments: [XMPFailurePoint.write, .validation])
@@ -423,7 +425,10 @@ struct Milestone4EndToEndTests {
         #expect(finalized.finalizedAt != nil)
         #expect(finalized.attempts.allSatisfy { $0.status == .complete })
         let hlgSidecar = finalized.destinationURL.appendingPathComponent("100NIKON/NESTED/hlg.xmp")
-        #expect(try String(contentsOf: hlgSidecar, encoding: .utf8).contains("HDREditMode=\"1\"") || String(contentsOf: hlgSidecar, encoding: .utf8).contains("HDREditMode='1'"))
+        let hlgDocument = try XMLDocument(data: Data(contentsOf: hlgSidecar))
+        #expect(try XMPKeywordBag.values(in: hlgDocument) == ["HLG"])
+        #expect(try hlgDocument.nodes(forXPath: "//@*[local-name()='HDREditMode'] | //*[local-name()='HDREditMode']")
+            .filter { $0.uri == "http://ns.adobe.com/camera-raw-settings/1.0/" }.isEmpty)
 
         let disk = M4DiskService(result: .success(m4EjectSuccess))
         let ejectExecution = try await SafeEjector(volumes: M4Volumes([volume]), diskArbitration: disk).eject(volume)

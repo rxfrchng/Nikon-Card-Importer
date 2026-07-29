@@ -103,11 +103,11 @@ Evidence: banner/diagnostics, acknowledgement, plan and destination preview, pro
 ## Stage D — Lightroom CC/Desktop metadata verification
 
 1. Inspect staged sidecars before opening the staged originals in Lightroom Local.
-2. For SDR NEF, verify Purple label and neutral new-sidecar initialization without unwanted crop/develop resets.
-3. For BT.2100 HLG NEF, verify `aux:IsMergedHDR=True`, `crs:HDREditMode=1`, required new-sidecar versions, and retained camera-default `crd` fields.
+2. For SDR NEF, verify no label is added and neutral new-sidecar initialization does not introduce unwanted crop/develop resets.
+3. For BT.2100 HLG NEF, verify the `HLG` keyword is present, Lightroom HDR activation fields were not added, and camera-default `crd` fields were retained.
 4. For the NEF/HIF pair, verify NEF ownership selection and exact HIF-sidecar invariance.
 5. Verify `AltTextAccessibility` and `ExtDescrAccessibility` are `rdf:Alt` language alternatives with `xml:lang="x-default"`; confirm two-line wireless flash text round-trips.
-6. Browse the approved scratch files through Lightroom CC/Desktop's Local source and confirm Purple label, HLG behavior without a Legacy Settings warning, and expected accessibility text. Do not use Copy to Cloud or otherwise import the files into Lightroom's cloud library.
+6. Browse the approved scratch files through Lightroom CC/Desktop's Local source and confirm labels remain unmanaged, BT.2100 files show the `HLG` keyword without importer-generated HDR activation, and accessibility text is correct. Do not use Copy to Cloud or otherwise import the files into Lightroom's cloud library.
 7. Rescan the same source and verify completed files are skipped. Select Copy Again for one approved file and verify the deliberate additional local copy is audited.
 
 Expected: Lightroom CC/Desktop recognizes the managed metadata while existing unrelated edits remain intact. The second scan prevents duplicates and Copy Again remains explicit.

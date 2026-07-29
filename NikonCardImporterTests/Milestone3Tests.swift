@@ -136,8 +136,9 @@ struct LightroomXMPWriterTests {
         #expect(text.contains("crs:HasSettings=\"False\"") || text.contains("crs:HasSettings='False'"))
         #expect(text.contains("crs:HasCrop=\"False\"") || text.contains("crs:HasCrop='False'"))
         #expect(text.contains("photoshop:SidecarForExtension=\"NEF\"") || text.contains("photoshop:SidecarForExtension='NEF'"))
-        #expect(text.contains("Purple"))
+        #expect(!text.contains("xmp:Label"))
         #expect(!text.contains("LabelColor"))
+        #expect(!text.contains("dc:subject"))
     }
 
     @Test
@@ -153,11 +154,11 @@ struct LightroomXMPWriterTests {
     }
 
     @Test
-    func existingLightroomEditsSurviveAndExistingHLGOnlyAddsActivation() async throws {
+    func existingLabelsAndHDRSettingsSurviveWhileBT2100AddsKeyword() async throws {
         let root = try m3Temp(); defer { try? FileManager.default.removeItem(at: root) }
         let nef = root.appendingPathComponent("edited.NEF"); try Data("nef".utf8).write(to: nef)
         let sidecar = root.appendingPathComponent("edited.xmp")
-        try m3Packet(owner: "NEF", extra: "xmlns:foo='https://example.invalid/xmp/' foo:Label='Keep Me' crs:HasCrop='True' crs:CropTop='0.125' crs:ProcessVersion='11.0' crs:Exposure2012='+0.45'").write(to: sidecar)
+        try m3Packet(owner: "NEF", extra: "xmlns:xmp='http://ns.adobe.com/xap/1.0/' xmlns:aux='http://ns.adobe.com/exif/1.0/aux/' xmp:Label='Green' photoshop:LabelColor='green' aux:IsMergedHDR='False' crs:HDREditMode='0' crs:HasCrop='True' crs:CropTop='0.125' crs:ProcessVersion='11.0' crs:Exposure2012='+0.45'").write(to: sidecar)
         let writer = LightroomXMPWriter(extractor: M3MetadataProvider(packet: nil))
 
         _ = try await writer.process(nefURL: nef, metadata: m3Metadata(colorSpace: "BT.2100", pictureControl: "Camera HLG Standard"))
@@ -167,13 +168,15 @@ struct LightroomXMPWriterTests {
         #expect(try m3Value("CropTop", in: document) == "0.125")
         #expect(try m3Value("ProcessVersion", in: document) == "11.0")
         #expect(try m3Value("Exposure2012", in: document) == "+0.45")
-        #expect(try m3Value("IsMergedHDR", in: document) == "True")
-        #expect(try m3Value("HDREditMode", in: document) == "1")
-        #expect(try document.nodes(forXPath: "//@*[local-name()='Label']").first(where: { $0.uri == "https://example.invalid/xmp/" })?.stringValue == "Keep Me")
+        #expect(try m3Value("IsMergedHDR", in: document) == "False")
+        #expect(try m3Value("HDREditMode", in: document) == "0")
+        #expect(try m3Value("Label", in: document) == "Green")
+        #expect(try m3Value("LabelColor", in: document) == "green")
+        #expect(try XMPKeywordBag.values(in: document) == ["HLG"])
     }
 
     @Test
-    func existingExifToolMultiDescriptionPacketPreservesSemanticMetadataAndRemovesConflictingLabelColor() async throws {
+    func existingExifToolMultiDescriptionPacketPreservesSemanticMetadataAndLabels() async throws {
         let root = try m3Temp(); defer { try? FileManager.default.removeItem(at: root) }
         let nef = root.appendingPathComponent("multi.NEF")
         try Data("nef".utf8).write(to: nef)
@@ -233,14 +236,15 @@ struct LightroomXMPWriterTests {
         let labelColors = try exactNodes("LabelColor", namespace: "http://ns.adobe.com/photoshop/1.0/")
         let owners = try exactNodes("SidecarForExtension", namespace: "http://ns.adobe.com/photoshop/1.0/")
         #expect(labels.count == 1)
-        #expect(labels.first?.stringValue == "Purple")
-        #expect(labelColors.isEmpty)
+        #expect(labels.first?.stringValue == "Red")
+        #expect(labelColors.count == 1)
+        #expect(labelColors.first?.stringValue == "red")
         #expect(owners.count == 1)
         #expect(owners.first?.stringValue == "NEF")
     }
 
     @Test
-    func newZ8AndZ50HLGReceiveFullInitializationButSupportingEvidenceAloneDoesNot() async throws {
+    func bt2100AddsHLGKeywordWithoutHDRActivationButSupportingEvidenceAloneDoesNot() async throws {
         for model in ["NIKON Z 8", "NIKON Z50_2"] {
             let root = try m3Temp(); defer { try? FileManager.default.removeItem(at: root) }
             let nef = root.appendingPathComponent("hlg.NEF"); try Data("nef".utf8).write(to: nef)
@@ -248,16 +252,42 @@ struct LightroomXMPWriterTests {
             let result = try await writer.process(nefURL: nef, metadata: m3Metadata(model: model, colorSpace: "BT.2100", pictureControl: "Camera HLG Standard"))
             let document = try XMLDocument(data: Data(contentsOf: result.sidecarURL))
             #expect(result.hlgDetected)
-            for (name, value) in [("IsMergedHDR", "True"), ("HDREditMode", "1"), ("Version", "18.4"), ("CompatibleVersion", "285212672"), ("ProcessVersion", "15.4"), ("HasSettings", "True")] {
-                #expect(try m3Value(name, in: document) == value)
+            #expect(try XMPKeywordBag.values(in: document) == ["HLG"])
+            #expect(try m3Value("HasSettings", in: document) == "False")
+            for name in ["IsMergedHDR", "HDREditMode", "Version", "CompatibleVersion", "ProcessVersion"] {
+                #expect(try m3Value(name, in: document) == nil)
             }
         }
 
         let root = try m3Temp(); defer { try? FileManager.default.removeItem(at: root) }
         let nef = root.appendingPathComponent("not-hlg.NEF"); try Data("nef".utf8).write(to: nef)
         let result = try await LightroomXMPWriter(extractor: M3MetadataProvider(packet: nil)).process(nefURL: nef, metadata: m3Metadata(colorSpace: "sRGB", pictureControl: "Camera HLG Standard", flashValues: ["HDR": "On (Normal)"]))
+        let document = try XMLDocument(data: Data(contentsOf: result.sidecarURL))
         #expect(!result.hlgDetected)
-        #expect(!(try String(contentsOf: result.sidecarURL, encoding: .utf8).contains("IsMergedHDR")))
+        #expect(try XMPKeywordBag.values(in: document).isEmpty)
+        #expect(try m3Value("IsMergedHDR", in: document) == nil)
+        #expect(try m3Value("HDREditMode", in: document) == nil)
+    }
+
+    @Test
+    func bt2100PreservesExistingKeywordsAndAddsHLGOnlyOnce() async throws {
+        let root = try m3Temp(); defer { try? FileManager.default.removeItem(at: root) }
+        let nef = root.appendingPathComponent("keywords.NEF"); try Data("nef".utf8).write(to: nef)
+        let sidecar = root.appendingPathComponent("keywords.xmp")
+        try Data("""
+        <x:xmpmeta xmlns:x='adobe:ns:meta/' xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'>
+          <rdf:RDF><rdf:Description xmlns:photoshop='http://ns.adobe.com/photoshop/1.0/' xmlns:dc='http://purl.org/dc/elements/1.1/' photoshop:SidecarForExtension='NEF'>
+            <dc:subject><rdf:Bag><rdf:li>Travel</rdf:li><rdf:li>Portrait</rdf:li></rdf:Bag></dc:subject>
+          </rdf:Description></rdf:RDF>
+        </x:xmpmeta>
+        """.utf8).write(to: sidecar)
+        let writer = LightroomXMPWriter(extractor: M3MetadataProvider(packet: nil))
+
+        _ = try await writer.process(nefURL: nef, metadata: m3Metadata(colorSpace: "BT.2100"))
+        _ = try await writer.process(nefURL: nef, metadata: m3Metadata(colorSpace: "BT.2100"))
+        let document = try XMLDocument(data: Data(contentsOf: sidecar))
+
+        #expect(try XMPKeywordBag.values(in: document) == ["Travel", "Portrait", "HLG"])
     }
 
     @Test(arguments: [XMPFailurePoint.extraction, .write, .parse, .readBack, .validation])

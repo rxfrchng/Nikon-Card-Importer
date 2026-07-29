@@ -10,11 +10,11 @@ Milestones 1–4 provide:
 
 - read-only Nikon volume detection and `DCIM` validation;
 - supported-file enumeration with DCIM-relative paths and exclusion of `NC_FLLST.DAT` and `._*`;
-- batched ExifTool identity, HLG, and Nikon flash metadata reads;
+- batched ExifTool identity, BT.2100 color-space, and Nikon flash metadata reads;
 - import planning against persistent SQLite history, including checksum-confirmed fallback identity and audited Copy Again;
 - resumable `.partial` copies, SHA-256 verification, atomic original commits, pause/cancel, and recovery;
 - packet-preserving NEF sidecar selection and atomic XMP writes for Lightroom CC/Desktop;
-- interoperable `xmp:Label=Purple` labels without a conflicting `photoshop:LabelColor`, structured IPTC accessibility language alternatives, Nikon BT.2100 HLG activation, and compact Nikon flash descriptions;
+- preserved existing labels, an `HLG` keyword for Nikon BT.2100 captures without Lightroom HDR activation, structured IPTC accessibility language alternatives, and compact Nikon flash descriptions;
 - metadata-only recovery from the verified destination NEF without rereading the card;
 - transactional finalization, exact-volume Disk Arbitration unmount/eject, persisted eject attempts, retry, and Finish Without Ejecting;
 - searchable/filterable import history, safe history forgetting, and idempotent TEMP reconciliation.
