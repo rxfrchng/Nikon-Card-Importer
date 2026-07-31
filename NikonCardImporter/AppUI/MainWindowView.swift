@@ -368,7 +368,12 @@ struct MainWindowView: View {
                         .disabled(plan.copyItems.isEmpty || !model.hasSufficientSpace)
                     if plan.copyItems.isEmpty,
                        AcceptanceUIPolicy.showsExplicitEject(mode: activeBootstrapMode ?? .fixture) {
-                        Button("Eject Card") { Task { await model.ejectEmptyPlan() } }.buttonStyle(.bordered)
+                        Button("Eject Card") {
+                            Task {
+                                if await model.ejectEmptyPlan() { liveMonitoringStarted = false }
+                            }
+                        }
+                        .buttonStyle(.bordered)
                     }
                 }
 
@@ -590,7 +595,12 @@ struct MainWindowView: View {
             Text("Completed import history remains committed.").foregroundStyle(.secondary)
             if AcceptanceUIPolicy.showsExplicitEject(mode: activeBootstrapMode ?? .fixture) {
                 HStack {
-                    Button("Retry Eject") { Task { await model.retryEject(summary) } }.buttonStyle(.borderedProminent)
+                    Button("Retry Eject") {
+                        Task {
+                            if await model.retryEject(summary) { liveMonitoringStarted = false }
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
                     Button("Finish Without Ejecting") { Task { await model.finishWithoutEjecting(summary) } }
                 }
             } else {

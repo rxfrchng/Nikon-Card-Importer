@@ -124,7 +124,7 @@ Evidence: before/after sidecar hashes for HIF, focused XMP property excerpts, Li
 1. Confirm the approved card identity and mount path displayed by the app.
 2. Ensure all copy/metadata/finalization activity is complete and card I/O leases are zero.
 3. Authorize one explicit ejection test and observe unmount followed by eject.
-4. Reinsert the card and exercise the no-new-files plan; confirm no destination/session is created, then separately authorize its explicit Eject Card action.
+4. Reinsert the card and exercise the no-new-files plan; confirm no destination/session is created, then separately authorize its explicit Eject Card action. After successful ejection, confirm the app returns to Ready for live card monitoring instead of showing an import-completion screen.
 5. If an injected/controlled failure is part of the plan, verify Retry Eject revalidates exact identity and Finish Without Ejecting retains successful import history.
 
 Expected: only the exact source volume is acted on; success/failure is persisted; an already removed card is nonfatal; no destination disk is selected by name inference.

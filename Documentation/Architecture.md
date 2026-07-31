@@ -88,7 +88,7 @@ Workflow media ownership follows the case-insensitive source filename extension.
 
 `SafeEjector` validates persistent volume identity and mount URL, then uses asynchronous macOS Disk Arbitration to unmount the correct whole volume and eject it. It never shells out to `diskutil` or chooses a disk by display name. Its coordinated operation state guarantees one continuation completion, blocks late callbacks after timeout/cancellation, and records unmount/eject results. Eject failure never rolls back a completed import.
 
-Paused, cancelled, recoverable, verification-failed, metadata-incomplete, finalization-incomplete, and active-lease states suppress automatic ejection. Empty plans offer explicit exact-volume eject without a session/folder. Legacy rows without trustworthy mount evidence are never auto-ejected.
+Paused, cancelled, recoverable, verification-failed, metadata-incomplete, finalization-incomplete, and active-lease states suppress automatic ejection. Empty plans offer explicit exact-volume eject without a session/folder. After that explicit eject succeeds, live monitoring stops and the app returns to the Ready for live card monitoring startup screen; it does not present an import-completion screen. Legacy rows without trustworthy mount evidence are never auto-ejected.
 
 The Stage C acceptance composition never constructs a real `SafeEjector`. Its coordinator-level capability policy also rejects automatic, empty-plan, recovery, and retry ejection paths when a spy is injected. After successful transactional finalization it records `suppressedAcceptance`, presents completion with “the card remains mounted,” and makes no Disk Arbitration call. All explicit eject controls are absent in acceptance mode. Production ejection behavior is unchanged.
 

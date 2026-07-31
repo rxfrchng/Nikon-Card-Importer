@@ -276,19 +276,25 @@ final class ImportDashboardModel {
 
     func retryMetadata(_ session: CopySessionRecord) async { await processMetadata(session) }
 
-    func ejectEmptyPlan() async {
+    @discardableResult
+    func ejectEmptyPlan() async -> Bool {
         guard ejectionCapability.permitsExplicitEjection,
               case let .preview(plan) = state,
-              plan.copyItems.isEmpty else { return }
+              plan.copyItems.isEmpty else { return false }
         guard await revalidateExactSingleSource(plan.scan.volume),
               case let .preview(currentPlan) = state,
-              currentPlan == plan else { return }
+              currentPlan == plan else { return false }
         let pending = EjectAttemptRecord(id: UUID().uuidString, sessionID: nil, sourceVolumeID: plan.scan.volume.id, sourceVolumeName: plan.scan.volume.name, mountURL: plan.scan.volume.mountURL, deviceEvidence: nil, mode: .explicit, attemptedAt: Date(), unmountResult: .notAttempted, ejectResult: .notAttempted, errorCode: nil, errorMessage: nil)
         let summary = ImportCompletionSummary(session: nil, sourceVolume: plan.scan.volume, destinationURL: nil, copiedCount: 0, skippedCount: plan.previouslyImportedCount, failedCount: plan.needsAttentionCount, metadataComplete: true, ejectAttempt: pending)
         await performEject(summary: summary, mode: .explicit)
+        return finishEmptyPlanEjectIfSuccessful(summary)
     }
 
-    func retryEject(_ summary: ImportCompletionSummary) async { await performEject(summary: summary, mode: summary.session == nil ? .explicit : .automatic) }
+    @discardableResult
+    func retryEject(_ summary: ImportCompletionSummary) async -> Bool {
+        await performEject(summary: summary, mode: summary.session == nil ? .explicit : .automatic)
+        return finishEmptyPlanEjectIfSuccessful(summary)
+    }
 
     func finishWithoutEjecting(_ summary: ImportCompletionSummary) async {
         guard let ejectPersistence else { return }
@@ -579,6 +585,14 @@ final class ImportDashboardModel {
 
     private func replacingEject(_ summary: ImportCompletionSummary, _ eject: EjectAttemptRecord) -> ImportCompletionSummary {
         ImportCompletionSummary(session: summary.session, sourceVolume: summary.sourceVolume, destinationURL: summary.destinationURL, copiedCount: summary.copiedCount, skippedCount: summary.skippedCount, failedCount: summary.failedCount, metadataComplete: summary.metadataComplete, ejectAttempt: eject)
+    }
+
+    private func finishEmptyPlanEjectIfSuccessful(_ summary: ImportCompletionSummary) -> Bool {
+        guard summary.session == nil, case .completed = state else { return false }
+        currentVolume = nil
+        hasSufficientSpace = false
+        state = .waitingForCard
+        return true
     }
 
     @discardableResult

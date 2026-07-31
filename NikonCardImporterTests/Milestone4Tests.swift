@@ -512,22 +512,22 @@ struct Milestone4EmptyPlanUITests {
 
     @Test @MainActor
     func explicitEmptyPlanEjectCreatesNoSessionOrDestination() async throws {
-        let root = try m4Temp(); defer { try? FileManager.default.removeItem(at: root) }
-        let history = try SQLiteImportHistory(databaseURL: root.appendingPathComponent("history.sqlite"))
-        let volume = m4Volume(path: root.appendingPathComponent("Card").path)
-        let scan = CardScan(volume: volume, dcimURL: volume.mountURL.appendingPathComponent("DCIM"), files: [])
-        let plan = ImportPlan(scan: scan, items: [], requiredBytes: 0, destinationPreview: nil)
+        let fixture = try M4CopyFixture(disposition: .previouslyImported)
+        defer { fixture.remove() }
+        let plan = fixture.plan
+        let volume = plan.scan.volume
         let disk = M4SafeEjector(result: .success(m4EjectSuccess))
-        let model = ImportDashboardModel(monitor: CardMonitor(provider: M4Volumes([volume])), scanner: CardScanner(metadataReader: M4Metadata(values: [:])), planner: ImportPlanner(history: history, destinationRoot: root.appendingPathComponent("TEMP")), seeder: nil, tempRoot: root.appendingPathComponent("TEMP"), finalizer: history, ejectPersistence: history, historyManager: history, ejector: disk, capacityChecker: M4Capacity(), initialState: .preview(plan), initialVolume: volume)
+        let tempRoot = fixture.root.appendingPathComponent("TEMP")
+        let model = ImportDashboardModel(monitor: CardMonitor(provider: M4Volumes([volume])), scanner: CardScanner(metadataReader: M4Metadata(values: [:])), planner: ImportPlanner(history: fixture.history, destinationRoot: tempRoot), seeder: nil, tempRoot: tempRoot, finalizer: fixture.history, ejectPersistence: fixture.history, historyManager: fixture.history, ejector: disk, capacityChecker: M4Capacity(), initialState: .preview(plan), initialVolume: volume)
 
-        await model.ejectEmptyPlan()
+        let returnedToStartup = await model.ejectEmptyPlan()
 
-        guard case let .completed(summary) = model.state else { Issue.record("Expected explicit-eject completion"); return }
-        #expect(summary.session == nil)
-        #expect(summary.destinationURL == nil)
+        #expect(returnedToStartup)
+        guard case .waitingForCard = model.state else { Issue.record("Expected successful empty-plan eject to return to monitoring readiness"); return }
+        #expect(model.actionableVolume == nil)
         #expect(await disk.calls == 1)
-        #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("TEMP").path))
-        #expect(try await history.historyRecords(search: "", filter: .all).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: tempRoot.path))
+        #expect(try await fixture.history.historyRecords(search: "", filter: .all).isEmpty)
     }
 }
 
