@@ -154,7 +154,7 @@ struct LightroomXMPWriterTests {
     }
 
     @Test
-    func existingLabelsAndHDRSettingsSurviveWhileBT2100AddsKeyword() async throws {
+    func existingLabelsAndEditsSurviveWhileBT2100RestoresHDRActivationAndAddsKeyword() async throws {
         let root = try m3Temp(); defer { try? FileManager.default.removeItem(at: root) }
         let nef = root.appendingPathComponent("edited.NEF"); try Data("nef".utf8).write(to: nef)
         let sidecar = root.appendingPathComponent("edited.xmp")
@@ -168,8 +168,8 @@ struct LightroomXMPWriterTests {
         #expect(try m3Value("CropTop", in: document) == "0.125")
         #expect(try m3Value("ProcessVersion", in: document) == "11.0")
         #expect(try m3Value("Exposure2012", in: document) == "+0.45")
-        #expect(try m3Value("IsMergedHDR", in: document) == "False")
-        #expect(try m3Value("HDREditMode", in: document) == "0")
+        #expect(try m3Value("IsMergedHDR", in: document) == "True")
+        #expect(try m3Value("HDREditMode", in: document) == "1")
         #expect(try m3Value("Label", in: document) == "Green")
         #expect(try m3Value("LabelColor", in: document) == "green")
         #expect(try XMPKeywordBag.values(in: document) == ["HLG"])
@@ -244,7 +244,7 @@ struct LightroomXMPWriterTests {
     }
 
     @Test
-    func bt2100AddsHLGKeywordWithoutHDRActivationButSupportingEvidenceAloneDoesNot() async throws {
+    func bt2100AddsHLGKeywordAndHDRActivationButSupportingEvidenceAloneDoesNot() async throws {
         for model in ["NIKON Z 8", "NIKON Z50_2"] {
             let root = try m3Temp(); defer { try? FileManager.default.removeItem(at: root) }
             let nef = root.appendingPathComponent("hlg.NEF"); try Data("nef".utf8).write(to: nef)
@@ -253,9 +253,15 @@ struct LightroomXMPWriterTests {
             let document = try XMLDocument(data: Data(contentsOf: result.sidecarURL))
             #expect(result.hlgDetected)
             #expect(try XMPKeywordBag.values(in: document) == ["HLG"])
-            #expect(try m3Value("HasSettings", in: document) == "False")
-            for name in ["IsMergedHDR", "HDREditMode", "Version", "CompatibleVersion", "ProcessVersion"] {
-                #expect(try m3Value(name, in: document) == nil)
+            for (name, value) in [
+                ("IsMergedHDR", "True"),
+                ("HDREditMode", "1"),
+                ("Version", "18.4"),
+                ("CompatibleVersion", "285212672"),
+                ("ProcessVersion", "15.4"),
+                ("HasSettings", "True")
+            ] {
+                #expect(try m3Value(name, in: document) == value)
             }
         }
 
@@ -288,6 +294,8 @@ struct LightroomXMPWriterTests {
         let document = try XMLDocument(data: Data(contentsOf: sidecar))
 
         #expect(try XMPKeywordBag.values(in: document) == ["Travel", "Portrait", "HLG"])
+        #expect(try m3Value("IsMergedHDR", in: document) == "True")
+        #expect(try m3Value("HDREditMode", in: document) == "1")
     }
 
     @Test

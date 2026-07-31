@@ -241,15 +241,24 @@ actor LightroomXMPWriter {
             }
         }
         if !existing {
-            guard try value(validated, localName: "HasSettings", namespace: Self.crs) == "False",
+            guard try value(validated, localName: "HasSettings", namespace: Self.crs) == (hlg ? "True" : "False"),
                   try value(validated, localName: "HasCrop", namespace: Self.crs) == "False",
                   try value(validated, localName: "AlreadyApplied", namespace: Self.crs) == "False" else {
                 throw MetadataPipelineError(stage: .validation, message: "New-sidecar initialization is incomplete.")
             }
         }
         if hlg {
-            guard try XMPKeywordBag.contains("HLG", in: validated) else {
-                throw MetadataPipelineError(stage: .validation, message: "BT.2100 NEF sidecar is missing the HLG keyword.")
+            guard try XMPKeywordBag.contains("HLG", in: validated),
+                  try value(validated, localName: "IsMergedHDR", namespace: Self.aux) == "True",
+                  try value(validated, localName: "HDREditMode", namespace: Self.crs) == "1" else {
+                throw MetadataPipelineError(stage: .validation, message: "BT.2100 NEF sidecar is missing its HLG keyword or Lightroom HDR activation.")
+            }
+            if !existing {
+                guard try value(validated, localName: "Version", namespace: Self.crs) == "18.4",
+                      try value(validated, localName: "CompatibleVersion", namespace: Self.crs) == "285212672",
+                      try value(validated, localName: "ProcessVersion", namespace: Self.crs) == "15.4" else {
+                    throw MetadataPipelineError(stage: .validation, message: "New HLG initialization is incomplete.")
+                }
             }
         }
         if hasFlashMetadata {
@@ -283,7 +292,18 @@ actor LightroomXMPWriter {
         for (prefix, uri) in Self.namespaces { if description.namespaces?.contains(where: { $0.name == prefix }) != true { description.addNamespace(XMLNode.namespace(withName: prefix, stringValue: uri) as! XMLNode) } }
         var fields = [("photoshop:SidecarForExtension", "NEF")]
         if isNew {
-            fields += [("crs:HasSettings", "False"), ("crs:HasCrop", "False"), ("crs:AlreadyApplied", "False")]
+            fields += [("crs:HasSettings", hlg ? "True" : "False"), ("crs:HasCrop", "False"), ("crs:AlreadyApplied", "False")]
+            if hlg {
+                fields += [
+                    ("aux:IsMergedHDR", "True"),
+                    ("crs:HDREditMode", "1"),
+                    ("crs:Version", "18.4"),
+                    ("crs:CompatibleVersion", "285212672"),
+                    ("crs:ProcessVersion", "15.4")
+                ]
+            }
+        } else if hlg {
+            fields += [("aux:IsMergedHDR", "True"), ("crs:HDREditMode", "1")]
         }
         for (name, value) in fields { try set(document, description: description, qualifiedName: name, value: value) }
         if hlg { try XMPKeywordBag.add("HLG", to: document, description: description) }
@@ -339,6 +359,7 @@ actor LightroomXMPWriter {
         let managed = Set([
             "\(Self.photoshop)|SidecarForExtension", "\(Self.dc)|subject",
             "\(Self.iptc)|AltTextAccessibility", "\(Self.iptc)|ExtDescrAccessibility",
+            "\(Self.aux)|IsMergedHDR", "\(Self.crs)|HDREditMode",
         ])
         let nodes = try document.nodes(forXPath: "//@* | //*[not(*)]")
         var values: [String: [String]] = [:]
@@ -371,10 +392,11 @@ actor LightroomXMPWriter {
     private static let crd = "http://ns.adobe.com/camera-raw-defaults/1.0/"
     private static let photoshop = "http://ns.adobe.com/photoshop/1.0/"
     private static let crs = "http://ns.adobe.com/camera-raw-settings/1.0/"
+    private static let aux = "http://ns.adobe.com/exif/1.0/aux/"
     private static let dc = XMPKeywordBag.dcNamespace
     private static let iptc = XMPLangAlt.iptcNamespace
     private static let rdf = "http://www.w3.org/1999/02/22-rdf-syntax-ns#"
-    private static let namespaces = ["photoshop": photoshop, "crs": crs, "dc": dc, "Iptc4xmpCore": iptc]
+    private static let namespaces = ["photoshop": photoshop, "crs": crs, "aux": aux, "dc": dc, "Iptc4xmpCore": iptc]
     private static let minimalPacket = Data("""
     <?xpacket begin='﻿' id='W5M0MpCehiHzreSzNTczkc9d'?>
     <x:xmpmeta xmlns:x='adobe:ns:meta/'><rdf:RDF xmlns:rdf='http://www.w3.org/1999/02/22-rdf-syntax-ns#'/></x:xmpmeta>
@@ -394,8 +416,14 @@ struct ReconciledNEFValidator: Sendable {
         }
         let document = try XMLDocument(data: Data(contentsOf: resolution.targetURL))
         if metadata.colorSpace?.caseInsensitiveCompare("BT.2100") == .orderedSame {
-            guard try XMPKeywordBag.contains("HLG", in: document) else {
-                throw MetadataPipelineError(stage: .validation, message: "BT.2100 NEF sidecar is missing the HLG keyword.")
+            func value(_ local: String, namespace: String) throws -> String? {
+                try document.nodes(forXPath: "//@*[local-name()='\(local)'] | //*[local-name()='\(local)']")
+                    .first(where: { $0.uri == namespace })?.stringValue
+            }
+            guard try XMPKeywordBag.contains("HLG", in: document),
+                  try value("IsMergedHDR", namespace: "http://ns.adobe.com/exif/1.0/aux/") == "True",
+                  try value("HDREditMode", namespace: "http://ns.adobe.com/camera-raw-settings/1.0/") == "1" else {
+                throw MetadataPipelineError(stage: .validation, message: "BT.2100 NEF sidecar is missing its HLG keyword or Lightroom HDR activation.")
             }
         }
         if metadata.flash.normalized != nil {

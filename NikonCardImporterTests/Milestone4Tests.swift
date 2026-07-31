@@ -256,7 +256,7 @@ struct Milestone4ReconciliationTests {
     }
 
     @Test
-    func historicalBT2100NEFReceivesHLGKeywordWithoutHDRActivation() async throws {
+    func historicalBT2100NEFReceivesHLGKeywordAndHDRActivation() async throws {
         let metadata = NikonMetadata(fileType: "NEF", cameraModel: "NIKON Z 8", cameraSerialNumber: "3001234", shutterCount: 72, captureTimestamp: "2026:07:28 00:00:00", captureSubseconds: "01", colorSpace: "BT.2100", pictureControlName: "Camera HLG Standard", flash: NikonFlashMetadata())
         let fixture = try M4HistoricalNEFFixture(name: "hlg", metadata: metadata)
         defer { fixture.remove() }
@@ -268,8 +268,8 @@ struct Milestone4ReconciliationTests {
 
         #expect(report.assetsAccepted == 1)
         #expect(try XMPKeywordBag.values(in: document) == ["HLG"])
-        #expect(!text.contains("IsMergedHDR"))
-        #expect(!text.contains("HDREditMode"))
+        #expect(text.contains("IsMergedHDR=\"True\"") || text.contains("IsMergedHDR='True'"))
+        #expect(text.contains("HDREditMode=\"1\"") || text.contains("HDREditMode='1'"))
     }
 
     @Test(arguments: [XMPFailurePoint.write, .validation])
@@ -428,7 +428,9 @@ struct Milestone4EndToEndTests {
         let hlgDocument = try XMLDocument(data: Data(contentsOf: hlgSidecar))
         #expect(try XMPKeywordBag.values(in: hlgDocument) == ["HLG"])
         #expect(try hlgDocument.nodes(forXPath: "//@*[local-name()='HDREditMode'] | //*[local-name()='HDREditMode']")
-            .filter { $0.uri == "http://ns.adobe.com/camera-raw-settings/1.0/" }.isEmpty)
+            .first(where: { $0.uri == "http://ns.adobe.com/camera-raw-settings/1.0/" })?.stringValue == "1")
+        #expect(try hlgDocument.nodes(forXPath: "//@*[local-name()='IsMergedHDR'] | //*[local-name()='IsMergedHDR']")
+            .first(where: { $0.uri == "http://ns.adobe.com/exif/1.0/aux/" })?.stringValue == "True")
 
         let disk = M4DiskService(result: .success(m4EjectSuccess))
         let ejectExecution = try await SafeEjector(volumes: M4Volumes([volume]), diskArbitration: disk).eject(volume)
@@ -449,6 +451,26 @@ struct Milestone4EndToEndTests {
 }
 
 struct Milestone4EmptyPlanUITests {
+    @Test @MainActor
+    func selectAllPreviousMarksEveryPreviousItemForCopyAgain() async throws {
+        let fixture = try M4CopyFixture(disposition: .previouslyImported)
+        defer { fixture.remove() }
+        let model = m4Model(
+            fixture: fixture,
+            disk: M4SafeEjector(result: .success(m4EjectSuccess)),
+            copyEngine: RecoverableCopyEngine(persistence: fixture.history, capacityChecker: M4Capacity()),
+            finalizer: fixture.history
+        )
+
+        await model.selectAllPrevious()
+
+        guard case let .preview(plan) = model.state else { Issue.record("Expected revised preview"); return }
+        #expect(plan.previouslyImportedCount == 0)
+        #expect(plan.copyAgainCount == 1)
+        #expect(plan.requiredBytes > 0)
+        #expect(model.hasSufficientSpace)
+    }
+
     @Test @MainActor
     func coordinatorFinalizesThenAutoEjectsExactlyOnce() async throws {
         let fixture = try M4CopyFixture()
@@ -574,15 +596,16 @@ struct Milestone4CoordinatorReviewTests {
     }
 
     @Test @MainActor
-    func relaunchRestoresResolvedFailedAndIncompleteStatesWithoutUnsafeEject() async throws {
+    func relaunchReturnsResolvedCompletionToWaitingAndRestoresUnresolvedStatesWithoutUnsafeEject() async throws {
         let resolved = try M4CopyFixture(); defer { resolved.remove() }
         let resolvedSession = try await m4CompleteAndFinalize(resolved)
         let alreadyGone = EjectAttemptRecord(id: UUID().uuidString, sessionID: resolvedSession.id, sourceVolumeID: resolvedSession.sourceVolumeID, sourceVolumeName: resolvedSession.sourceVolumeName, mountURL: resolvedSession.sourceMountURL, deviceEvidence: nil, mode: .automatic, attemptedAt: Date(), unmountResult: .alreadyRemoved, ejectResult: .alreadyRemoved, errorCode: nil, errorMessage: nil)
         try await resolved.history.recordEjectAttempt(alreadyGone)
         let resolvedDisk = M4SafeEjector(result: .success(m4EjectSuccess))
         let resolvedModel = m4Model(fixture: resolved, disk: resolvedDisk, copyEngine: RecoverableCopyEngine(persistence: resolved.history), finalizer: resolved.history)
+        resolvedModel.dismissCompletion()
         await resolvedModel.restorePersistedState()
-        guard case .completed = resolvedModel.state else { Issue.record("Expected completed restoration"); return }
+        guard case .waitingForCard = resolvedModel.state else { Issue.record("Expected resolved history to remain in waiting state"); return }
         #expect(await resolvedDisk.calls == 0)
 
         let failed = try M4CopyFixture(); defer { failed.remove() }
@@ -756,6 +779,30 @@ struct Milestone4MigrationAndPresentationTests {
         #expect(missing.checksum == "Not available")
         #expect(missing.sessionID == "Not available")
         #expect(missing.copyAgainAudit == "No")
+    }
+
+    @Test
+    func completionPresentationUsesVolumeNameAndDestinationTimestamp() {
+        let volume = m4Volume(name: "NIKON Z 8")
+        let summary = ImportCompletionSummary(
+            session: nil,
+            sourceVolume: volume,
+            destinationURL: URL(fileURLWithPath: "/Users/fixture/Pictures/TEMP/2026-07-31 13-14-43"),
+            copiedCount: 2,
+            skippedCount: 17,
+            failedCount: 0,
+            metadataComplete: true,
+            ejectAttempt: EjectAttemptRecord(
+                id: "eject", sessionID: nil, sourceVolumeID: volume.id,
+                sourceVolumeName: volume.name, mountURL: volume.mountURL,
+                deviceEvidence: nil, mode: .automatic,
+                attemptedAt: Date(timeIntervalSince1970: 0),
+                unmountResult: .succeeded, ejectResult: .succeeded,
+                errorCode: nil, errorMessage: nil
+            )
+        )
+
+        #expect(CompletionPresentation(summary: summary).title == "Import of NIKON Z 8 completed on 2026-07-31 13-14-43")
     }
 }
 

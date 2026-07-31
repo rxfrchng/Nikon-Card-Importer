@@ -14,7 +14,7 @@ Milestones 1–4 provide:
 - import planning against persistent SQLite history, including checksum-confirmed fallback identity and audited Copy Again;
 - resumable `.partial` copies, SHA-256 verification, atomic original commits, pause/cancel, and recovery;
 - packet-preserving NEF sidecar selection and atomic XMP writes for Lightroom CC/Desktop;
-- preserved existing labels and keywords, an `HLG` keyword for Nikon BT.2100 captures without Lightroom HDR activation, a `flash` keyword for captures with normalized Nikon flash metadata, structured IPTC accessibility language alternatives, and compact Nikon flash descriptions;
+- preserved existing labels and keywords, an `HLG` keyword plus Lightroom HDR activation for Nikon BT.2100 captures, a `flash` keyword for captures with normalized Nikon flash metadata, structured IPTC accessibility language alternatives, and compact Nikon flash descriptions;
 - metadata-only recovery from the verified destination NEF without rereading the card;
 - transactional finalization, exact-volume Disk Arbitration unmount/eject, persisted eject attempts, retry, and Finish Without Ejecting;
 - searchable/filterable import history, safe history forgetting, and idempotent TEMP reconciliation.
@@ -56,7 +56,7 @@ The unit-test bundle is app-hosted, but the composition root detects XCTest befo
 
 ## First launch and preflight
 
-Before monitoring begins, production mode checks ExifTool/version, the bundled Nikon configuration, destination-parent capability, SQLite open/migration readiness, Disk Arbitration session availability, and privacy guidance. Blocking work runs outside `MainActor`. The check never scans a card or TEMP contents, creates a dated import folder, or issues a disk operation. SQLite may create or migrate the application database, which is the sole intentional preflight persistence action. After success, the app stops on a readiness screen; mounted-volume enumeration begins only when the user selects Start Live Card Monitoring.
+Before monitoring begins, production mode checks ExifTool/version, the bundled Nikon configuration, destination-parent capability, SQLite open/migration readiness, Disk Arbitration session availability, and privacy guidance. Blocking work runs outside `MainActor`. The check never scans a card or TEMP contents, creates a dated import folder, or issues a disk operation. SQLite may create or migrate the application database, which is the sole intentional preflight persistence action. After success, the app stops on a readiness screen; mounted-volume enumeration begins only when the user selects Start Live Card Monitoring. Monitoring immediately reviews already-mounted Nikon volumes, otherwise shows Waiting for a Nikon card, and then notifies the user when a Nikon volume is mounted while the app remains running. Resolved historical completions stay in History and are not restored over the waiting screen.
 
 About & Diagnostics displays version/build, mode, ExifTool/config status, the database location, and the configured TEMP root. Copy Diagnostics contains only those displayed values; it never includes image metadata.
 

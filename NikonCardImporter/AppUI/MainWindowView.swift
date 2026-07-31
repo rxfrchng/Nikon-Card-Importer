@@ -64,13 +64,16 @@ struct MainWindowView: View {
                         Task { await model.rescan() }
                     }
                     .disabled(activeBootstrapMode?.permitsLiveServices == true && !liveMonitoringStarted)
+                    .help("Rescan")
                 }
                 ToolbarItem {
                     Button("History", systemImage: "clock.arrow.circlepath") { Task { await model.openHistory() } }
                         .disabled(activeBootstrapMode?.permitsLiveServices == true && !liveMonitoringStarted)
+                        .help("History")
                 }
                 ToolbarItem {
                     Button("About & Diagnostics", systemImage: "info.circle") { isShowingDiagnostics = true }
+                        .help("Info")
                 }
             }
         }
@@ -351,12 +354,14 @@ struct MainWindowView: View {
                 Divider()
 
                 HStack {
-                    Text("Import plan")
+                    Text("Import")
                         .font(.headline)
                     Spacer()
-                    Label("Read-only preview", systemImage: "eye")
-                        .foregroundStyle(.secondary)
-                    Button("Copy") { Task { await model.startCopy() } }
+                    Button("Select All Previous") { Task { await model.selectAllPrevious() } }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.orange)
+                        .disabled(plan.previouslyImportedCount == 0)
+                    Button("Start Import") { Task { await model.startCopy() } }
                         .buttonStyle(.borderedProminent)
                         .disabled(plan.copyItems.isEmpty || !model.hasSufficientSpace)
                     if plan.copyItems.isEmpty,
@@ -599,13 +604,22 @@ struct MainWindowView: View {
             Text("This session predates source mount-path auditing. Nikon Card Importer will not guess a device or eject any mounted volume.")
             Text("Card identity: \(session.sourceVolumeID)").font(.caption).textSelection(.enabled)
             Text("Remove the card manually when Finder reports that it is no longer in use.").foregroundStyle(.secondary)
-            Button("Dismiss / Scan Again") { model.dismissCompletion() }.buttonStyle(.borderedProminent)
+            HStack(spacing: 12) {
+                Button("Scan Again") { model.dismissCompletion() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                Button("Quit", role: .destructive) { NSApplication.shared.terminate(nil) }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .controlSize(.large)
+            }
         }.padding(32).frame(maxWidth: 720)
     }
 
     private func completionView(_ summary: ImportCompletionSummary) -> some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Label("Import complete", systemImage: "checkmark.circle.fill").font(.title2.weight(.semibold)).foregroundStyle(.green)
+        let presentation = CompletionPresentation(summary: summary)
+        return VStack(alignment: .leading, spacing: 16) {
+            Label(presentation.title, systemImage: "checkmark.circle.fill").font(.title2.weight(.semibold)).foregroundStyle(.green)
             Grid(alignment: .leading, horizontalSpacing: 24, verticalSpacing: 8) {
                 GridRow { Text("Copied/new"); Text(summary.copiedCount.formatted()) }
                 GridRow { Text("Skipped/previous"); Text(summary.skippedCount.formatted()) }
@@ -625,7 +639,15 @@ struct MainWindowView: View {
                 Button("Reveal Destination") { NSWorkspace.shared.activateFileViewerSelecting([destination]) }
             }
             Text("The copied files are ready for local browsing in Adobe Lightroom CC/Desktop.").foregroundStyle(.secondary)
-            Button("Dismiss / Scan Again") { model.dismissCompletion() }.buttonStyle(.borderedProminent)
+            HStack(spacing: 12) {
+                Button("Scan Again") { model.dismissCompletion() }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                Button("Quit", role: .destructive) { NSApplication.shared.terminate(nil) }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .controlSize(.large)
+            }
         }.padding(32).frame(maxWidth: 720)
     }
 
@@ -685,6 +707,24 @@ struct MainWindowView: View {
                 }
             }.padding().navigationTitle("Import History").toolbar { Button("Done") { model.closeHistory() } }
         }.frame(minWidth: 900, minHeight: 600)
+    }
+}
+
+struct CompletionPresentation: Equatable {
+    let title: String
+
+    init(summary: ImportCompletionSummary) {
+        let timestamp = summary.destinationURL?.lastPathComponent
+            ?? Self.timestamp(summary.session?.finalizedAt ?? summary.ejectAttempt.attemptedAt)
+        title = "Import of \(summary.sourceVolume.name) completed on \(timestamp)"
+    }
+
+    private static func timestamp(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = .current
+        formatter.dateFormat = "yyyy-MM-dd HH-mm-ss"
+        return formatter.string(from: date)
     }
 }
 

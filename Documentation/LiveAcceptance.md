@@ -26,7 +26,7 @@ Evidence: diagnostics text, preflight screenshot, and a note confirming no card 
 ## Stage B — read-only detection and plan review
 
 1. Insert the approved Nikon card and respond deliberately to any macOS Removable Volumes prompt.
-2. Select Start Live Card Monitoring, then confirm the exact card name/identity and `DCIM` plan.
+2. Select Start Live Card Monitoring. Confirm an already-mounted approved card is reviewed immediately, or that the app displays Waiting for a Nikon card and continues monitoring until the card is mounted. Confirm a newly mounted Nikon card generates one local notification while the app is running, and that selecting it activates the app.
 3. Verify totals and the new/previous/needs-attention counts, bytes required, and destination preview.
 4. Confirm `NC_FLLST.DAT` and `._*` are absent and nested DCIM-relative paths are retained.
 
@@ -81,13 +81,13 @@ The helper fails before building when `DEVELOPMENT_TEAM` is absent and fails bef
    - the card will not be ejected.
 5. Insert and scan only the approved card. Confirm it plans as new against the separate acceptance history and that the destination preview is beneath the acceptance root.
 
-**MANDATORY STOP BEFORE COPY. Reconfirm the approved card, scratch path, free space, automatic-eject suppression, and evidence plan. Do not select Copy without explicit Stage C live-run authorization.**
+**MANDATORY STOP BEFORE COPY. Reconfirm the approved card, scratch path, free space, automatic-eject suppression, and evidence plan. Do not select Start Import without explicit Stage C live-run authorization.**
 
 ### Authorized copy and metadata observation
 
 1. Confirm the destination is the approved acceptance scratch location and contains no irreplaceable originals.
 2. Include representative SDR NEF, BT.2100 HLG NEF, NEF/HIF same-basename pair, and flash/non-flash files.
-3. Start Copy and observe byte-copy progress separately from metadata progress.
+3. Select Start Import and observe byte-copy progress separately from metadata progress.
 4. Confirm the scratch root/dated folder is created only after Copy begins.
 5. Confirm originals match source byte counts and SHA-256 evidence and no `.partial` remains after success.
 6. Confirm completion explicitly says automatic ejection was suppressed and the card remains mounted.
@@ -104,11 +104,11 @@ Evidence: banner/diagnostics, acknowledgement, plan and destination preview, pro
 
 1. Inspect staged sidecars before opening the staged originals in Lightroom Local.
 2. For SDR NEF, verify no label is added and neutral new-sidecar initialization does not introduce unwanted crop/develop resets.
-3. For BT.2100 HLG NEF, verify the `HLG` keyword is present, Lightroom HDR activation fields were not added, and camera-default `crd` fields were retained.
+3. For BT.2100 HLG NEF, verify the `HLG` keyword, `aux:IsMergedHDR=True`, and `crs:HDREditMode=1` are present and camera-default `crd` fields were retained. For a newly created sidecar, also verify Version `18.4`, CompatibleVersion `285212672`, ProcessVersion `15.4`, HasSettings `True`, HasCrop `False`, and AlreadyApplied `False`; for an existing sidecar, verify unrelated edits and version fields were preserved.
 4. For the NEF/HIF pair, verify NEF ownership selection and exact HIF-sidecar invariance.
 5. Verify `AltTextAccessibility` and `ExtDescrAccessibility` are `rdf:Alt` language alternatives with `xml:lang="x-default"`; confirm two-line wireless flash text round-trips.
 6. For files with normalized Nikon flash metadata, verify `flash` is present regardless of return-light status and the former `flash_ok` and `flash_misfire` keywords are absent. A file without normalized Nikon flash metadata receives no flash keyword.
-7. Browse the approved scratch files through Lightroom CC/Desktop's Local source and confirm labels remain unmanaged, existing keywords remain intact, BT.2100 files show the `HLG` keyword without importer-generated HDR activation, and flash/accessibility metadata is correct. Do not use Copy to Cloud or otherwise import the files into Lightroom's cloud library.
+7. Browse the approved scratch files through Lightroom CC/Desktop's Local source and confirm labels remain unmanaged, existing keywords remain intact, BT.2100 files show the `HLG` keyword and Lightroom HDR mode/badge, and flash/accessibility metadata is correct. Do not use Copy to Cloud or otherwise import the files into Lightroom's cloud library.
 8. Rescan the same source and verify completed files are skipped. Select Copy Again for one approved file and verify the deliberate additional local copy is audited.
 
 Expected: Lightroom CC/Desktop recognizes the managed metadata while existing unrelated edits remain intact. The second scan prevents duplicates and Copy Again remains explicit.

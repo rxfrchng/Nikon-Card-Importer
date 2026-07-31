@@ -63,6 +63,20 @@ struct CardMonitorTests {
 
         #expect(detected.map(\.id) == ["nikon"])
     }
+
+    @Test
+    func mountedVolumeObservationSuppressesInitialAndDuplicateNotifications() {
+        let first = MountedVolume(id: "first", name: "NIKON Z 8", mountURL: URL(fileURLWithPath: "/Volumes/NIKON Z 8"))
+        let second = MountedVolume(id: "second", name: "NIKON Z50_2", mountURL: URL(fileURLWithPath: "/Volumes/NIKON Z50_2"))
+        var observation = MountedVolumeObservationState()
+
+        #expect(observation.newlyMountedVolumes(in: [first], notificationsEnabled: false).isEmpty)
+        #expect(observation.newlyMountedVolumes(in: [first], notificationsEnabled: true).isEmpty)
+        #expect(observation.newlyMountedVolumes(in: [first, second], notificationsEnabled: true) == [second])
+        #expect(observation.newlyMountedVolumes(in: [first, second], notificationsEnabled: true).isEmpty)
+        #expect(observation.newlyMountedVolumes(in: [first], notificationsEnabled: true).isEmpty)
+        #expect(observation.newlyMountedVolumes(in: [first, second], notificationsEnabled: true) == [second])
+    }
 }
 
 struct ImportPlannerTests {

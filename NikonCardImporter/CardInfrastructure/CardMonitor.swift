@@ -41,3 +41,16 @@ actor CardMonitor {
     }
 }
 
+struct MountedVolumeObservationState: Sendable {
+    private var observedIDs: Set<String>?
+
+    mutating func newlyMountedVolumes(
+        in volumes: [MountedVolume],
+        notificationsEnabled: Bool
+    ) -> [MountedVolume] {
+        let currentIDs = Set(volumes.map(\.id))
+        defer { observedIDs = currentIDs }
+        guard notificationsEnabled, let observedIDs else { return [] }
+        return volumes.filter { !observedIDs.contains($0.id) }
+    }
+}

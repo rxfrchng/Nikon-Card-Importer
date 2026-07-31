@@ -49,10 +49,12 @@ final class ImportDashboardModel {
     @ObservationIgnored private let leaseChecker: any CardIOLeaseChecking
     @ObservationIgnored private let copyControl = CopyControl()
     @ObservationIgnored private let capacityChecker: any DestinationCapacityChecking
+    @ObservationIgnored private let volumeNotificationSender: any NikonVolumeNotificationSending
     @ObservationIgnored private let automaticEjectionPolicy = AutomaticEjectionPolicy()
     @ObservationIgnored private let ejectionCapability: EjectionCapabilityPolicy
     @ObservationIgnored private let startupError: String?
     private var currentVolume: MountedVolume?
+    private var volumeObservation = MountedVolumeObservationState()
 
     var ejectionCapabilityPolicy: EjectionCapabilityPolicy { ejectionCapability }
     var actionableVolume: MountedVolume? { currentVolume }
@@ -71,6 +73,7 @@ final class ImportDashboardModel {
         ejector: (any SafeEjecting)? = nil,
         leaseChecker: any CardIOLeaseChecking = NoCardIOLeases(),
         capacityChecker: any DestinationCapacityChecking = SystemDestinationCapacityChecker(),
+        volumeNotificationSender: any NikonVolumeNotificationSending = NoopNikonVolumeNotificationSender(),
         ejectionCapability: EjectionCapabilityPolicy = .automaticProduction,
         startupError: String? = nil,
         initialState: State = .preparingHistory,
@@ -89,6 +92,7 @@ final class ImportDashboardModel {
         self.ejector = ejector
         self.leaseChecker = leaseChecker
         self.capacityChecker = capacityChecker
+        self.volumeNotificationSender = volumeNotificationSender
         self.ejectionCapability = ejectionCapability
         self.startupError = startupError
         self.state = initialState
@@ -126,6 +130,7 @@ final class ImportDashboardModel {
                 ejectPersistence: history,
                 historyManager: history,
                 ejector: configuration.ejectionCapability.permitsAutomaticEjection ? SafeEjector() : nil,
+                volumeNotificationSender: SystemNikonVolumeNotificationSender(),
                 ejectionCapability: configuration.ejectionCapability
             )
         } catch {
@@ -157,9 +162,12 @@ final class ImportDashboardModel {
             return
         }
 
+        await volumeNotificationSender.requestAuthorization()
+        await refreshDetectedCard(notificationsEnabled: false)
         while !Task.isCancelled {
-            await refreshDetectedCard()
             try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
+            await refreshDetectedCard(notificationsEnabled: true)
         }
     }
 
@@ -183,8 +191,6 @@ final class ImportDashboardModel {
                     await performEject(summary: summary, mode: .automatic)
                 }
                 else { state = .ejectFailed(summary) }
-            } else if let resolved = try await ejectPersistence?.latestResolvedCompletedSession() {
-                state = .completed(completionSummary(session: resolved.0, eject: resolved.1))
             }
         } catch {
             state = .failed("Import history could not be restored: \(error.localizedDescription)")
@@ -200,6 +206,18 @@ final class ImportDashboardModel {
         guard case let .preview(plan) = state else { return }
         var selected = Set(plan.items.filter { $0.disposition == .copyAgain }.map(\.id))
         if selected.contains(itemID) { selected.remove(itemID) } else { selected.insert(itemID) }
+        let destination = tempRoot.appendingPathComponent(Self.destinationFolderName(), isDirectory: true)
+        let revised = plan.selectingCopyAgain(selected, destination: destination)
+        state = .preview(revised)
+        await updateCapacity(for: revised)
+    }
+
+    func selectAllPrevious() async {
+        guard case let .preview(plan) = state else { return }
+        let selected = Set(plan.items.compactMap { item in
+            item.disposition == .previouslyImported || item.disposition == .copyAgain ? item.id : nil
+        })
+        guard !selected.isEmpty else { return }
         let destination = tempRoot.appendingPathComponent(Self.destinationFolderName(), isDirectory: true)
         let revised = plan.selectingCopyAgain(selected, destination: destination)
         state = .preview(revised)
@@ -323,7 +341,7 @@ final class ImportDashboardModel {
 
     func refreshCardAvailability() async { await refreshDetectedCard() }
 
-    private func refreshDetectedCard() async {
+    private func refreshDetectedCard(notificationsEnabled: Bool = false) async {
         let recoverySession: CopySessionRecord?
         switch state {
         case let .paused(session, _), let .recoverable(session, _): recoverySession = session
@@ -343,7 +361,15 @@ final class ImportDashboardModel {
         default: break
         }
         do {
-            guard let volume = applyDetectedVolumeSet(try await detectedVolumeSet()) else { return }
+            let detected = try await detectedVolumeSet()
+            let newlyMounted = volumeObservation.newlyMountedVolumes(
+                in: detected.volumes,
+                notificationsEnabled: notificationsEnabled
+            )
+            if !newlyMounted.isEmpty {
+                await volumeNotificationSender.notifyMounted(volumes: newlyMounted)
+            }
+            guard let volume = applyDetectedVolumeSet(detected) else { return }
             guard currentVolume.map({ !Self.sourceIdentityMatches($0, volume) }) ?? true else { return }
 
             currentVolume = volume
@@ -364,6 +390,14 @@ final class ImportDashboardModel {
         case none
         case single(MountedVolume)
         case multiple([MountedVolume])
+
+        var volumes: [MountedVolume] {
+            switch self {
+            case .none: []
+            case let .single(volume): [volume]
+            case let .multiple(volumes): volumes
+            }
+        }
     }
 
     private func detectedVolumeSet() async throws -> DetectedVolumeSet {
