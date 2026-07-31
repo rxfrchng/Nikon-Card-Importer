@@ -357,10 +357,12 @@ struct MainWindowView: View {
                     Text("Import")
                         .font(.headline)
                     Spacer()
-                    Button("Select All Previous") { Task { await model.selectAllPrevious() } }
+                    Button(plan.previouslyImportedCount == 0 && plan.copyAgainCount > 0 ? "Deselect All" : "Select All Previous") {
+                        Task { await model.toggleAllPrevious() }
+                    }
                         .buttonStyle(.borderedProminent)
                         .tint(.orange)
-                        .disabled(plan.previouslyImportedCount == 0)
+                        .disabled(plan.previouslyImportedCount + plan.copyAgainCount == 0)
                     Button("Start Import") { Task { await model.startCopy() } }
                         .buttonStyle(.borderedProminent)
                         .disabled(plan.copyItems.isEmpty || !model.hasSufficientSpace)
@@ -638,7 +640,7 @@ struct MainWindowView: View {
                 Text(destination.path).font(.caption).textSelection(.enabled)
                 Button("Reveal Destination") { NSWorkspace.shared.activateFileViewerSelecting([destination]) }
             }
-            Text("The copied files are ready for local browsing in Adobe Lightroom CC/Desktop.").foregroundStyle(.secondary)
+            Text("The copied files are ready for local browsing.").foregroundStyle(.secondary)
             HStack(spacing: 12) {
                 Button("Scan Again") { model.dismissCompletion() }
                     .buttonStyle(.borderedProminent)

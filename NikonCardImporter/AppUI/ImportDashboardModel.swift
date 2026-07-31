@@ -212,14 +212,16 @@ final class ImportDashboardModel {
         await updateCapacity(for: revised)
     }
 
-    func selectAllPrevious() async {
+    func toggleAllPrevious() async {
         guard case let .preview(plan) = state else { return }
-        let selected = Set(plan.items.compactMap { item in
+        let eligible = Set(plan.items.compactMap { item in
             item.disposition == .previouslyImported || item.disposition == .copyAgain ? item.id : nil
         })
-        guard !selected.isEmpty else { return }
+        guard !eligible.isEmpty else { return }
+        let selected = Set(plan.items.filter { $0.disposition == .copyAgain }.map(\.id))
+        let revisedSelection = selected == eligible ? Set<String>() : eligible
         let destination = tempRoot.appendingPathComponent(Self.destinationFolderName(), isDirectory: true)
-        let revised = plan.selectingCopyAgain(selected, destination: destination)
+        let revised = plan.selectingCopyAgain(revisedSelection, destination: destination)
         state = .preview(revised)
         await updateCapacity(for: revised)
     }

@@ -452,7 +452,7 @@ struct Milestone4EndToEndTests {
 
 struct Milestone4EmptyPlanUITests {
     @Test @MainActor
-    func selectAllPreviousMarksEveryPreviousItemForCopyAgain() async throws {
+    func bulkPreviousSelectionTogglesBetweenCopyAgainAndPrevious() async throws {
         let fixture = try M4CopyFixture(disposition: .previouslyImported)
         defer { fixture.remove() }
         let model = m4Model(
@@ -462,13 +462,20 @@ struct Milestone4EmptyPlanUITests {
             finalizer: fixture.history
         )
 
-        await model.selectAllPrevious()
+        await model.toggleAllPrevious()
 
-        guard case let .preview(plan) = model.state else { Issue.record("Expected revised preview"); return }
-        #expect(plan.previouslyImportedCount == 0)
-        #expect(plan.copyAgainCount == 1)
-        #expect(plan.requiredBytes > 0)
+        guard case let .preview(selectedPlan) = model.state else { Issue.record("Expected selected preview"); return }
+        #expect(selectedPlan.previouslyImportedCount == 0)
+        #expect(selectedPlan.copyAgainCount == 1)
+        #expect(selectedPlan.requiredBytes > 0)
         #expect(model.hasSufficientSpace)
+
+        await model.toggleAllPrevious()
+
+        guard case let .preview(deselectedPlan) = model.state else { Issue.record("Expected deselected preview"); return }
+        #expect(deselectedPlan.previouslyImportedCount == 1)
+        #expect(deselectedPlan.copyAgainCount == 0)
+        #expect(deselectedPlan.copyItems.isEmpty)
     }
 
     @Test @MainActor
