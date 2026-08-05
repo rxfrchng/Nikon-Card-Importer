@@ -40,7 +40,7 @@ struct ExifToolJSONDecoder: Sendable {
         "FlashSetting", "FlashType", "FlashSource", "ExternalFlashFirmware",
         "ExternalFlashFlags", "FlashCommanderMode", "FlashControlMode",
         "FlashCompensation", "FlashExposureComp", "FlashExposureCompArea",
-        "FlashPowerCode0301", "FlashGroupAControlMode",
+        "FlashCameraCompensation0301", "FlashPowerCode0301", "FlashGroupAControlMode",
         "FlashGroupACompensation0301", "FlashGroupAOutput",
         "FlashGroupBControlMode", "FlashGroupBCompensation0301",
         "FlashGroupBOutput", "FlashGroupCControlMode",
@@ -81,12 +81,12 @@ struct ExifToolJSONDecoder: Sendable {
     private func normalizeFlash(_ values: [String: String]) -> NormalizedNikonFlash? {
         guard Int(values["FlashSource"] ?? "") == 1, values["ExternalFlashFirmware"] != nil,
               let master = unit(mode: values["FlashControlMode"], powerCode: values["FlashPowerCode0301"], output: nil,
-                                camera: values["FlashExposureComp"], unit: values["FlashCompensation"]) else { return nil }
+                                camera: cameraCompensation(values), unit: values["FlashCompensation"]) else { return nil }
         let wireless = (Int(values["FlashCommanderMode"] ?? "0") ?? 0) != 0
         let groupSpecs = [("GA", "A"), ("GB", "B"), ("G[C]", "C")]
         let groups = groupSpecs.compactMap { label, key -> NormalizedFlashGroup? in
             guard let value = unit(mode: values["FlashGroup\(key)ControlMode"], powerCode: nil,
-                                   output: values["FlashGroup\(key)Output"], camera: values["FlashExposureComp"],
+                                   output: values["FlashGroup\(key)Output"], camera: cameraCompensation(values),
                                    unit: values["FlashGroup\(key)Compensation0301"]) else { return nil }
             return NormalizedFlashGroup(label: label, unit: value)
         }
@@ -98,6 +98,10 @@ struct ExifToolJSONDecoder: Sendable {
         return NormalizedNikonFlash(master: master, groups: wireless ? groups : [], wireless: wireless,
                                     curtainMode: curtain, illuminationArea: area,
                                     bounce: flags & 0x04 != 0, wideAdapter: flags & 0x10 != 0)
+    }
+
+    private func cameraCompensation(_ values: [String: String]) -> String? {
+        values["FlashCameraCompensation0301"] ?? values["FlashExposureComp"]
     }
 
     private func unit(mode: String?, powerCode: String?, output: String?, camera: String?, unit: String?) -> NormalizedFlashUnit? {
@@ -245,7 +249,7 @@ actor ExifToolNikonMetadataReader: NikonMetadataReading, EmbeddedXMPExtracting, 
             "-PictureControlName", "-FlashSetting", "-FlashType",
             "-FlashSource#", "-ExternalFlashFirmware", "-ExternalFlashFlags#",
             "-FlashCommanderMode#", "-FlashControlMode#", "-FlashCompensation#",
-            "-FlashExposureComp#", "-FlashExposureCompArea", "-FlashPowerCode0301#",
+            "-FlashExposureComp#", "-FlashExposureCompArea", "-FlashCameraCompensation0301#", "-FlashPowerCode0301#",
             "-FlashGroupAControlMode#", "-FlashGroupACompensation0301#", "-FlashGroupAOutput#",
             "-FlashGroupBControlMode#", "-FlashGroupBCompensation0301#", "-FlashGroupBOutput#",
             "-FlashGroupCControlMode#", "-FlashGroupCCompensation0301#", "-FlashGroupCOutput#"

@@ -376,7 +376,7 @@ struct NikonFlashFormatterTests {
         #expect(arguments.contains("-FlashExposureCompArea"))
         #expect(!arguments.contains("-FlashExposureCompArea#"))
         #expect(!arguments.contains("-Flash#"))
-        for rawTag in ["-ShutterCount#", "-FlashSource#", "-ExternalFlashFlags#", "-FlashCommanderMode#", "-FlashControlMode#", "-FlashCompensation#", "-FlashExposureComp#", "-FlashPowerCode0301#", "-FlashGroupACompensation0301#", "-FlashGroupBCompensation0301#", "-FlashGroupCCompensation0301#"] {
+        for rawTag in ["-ShutterCount#", "-FlashSource#", "-ExternalFlashFlags#", "-FlashCommanderMode#", "-FlashControlMode#", "-FlashCompensation#", "-FlashExposureComp#", "-FlashCameraCompensation0301#", "-FlashPowerCode0301#", "-FlashGroupACompensation0301#", "-FlashGroupBCompensation0301#", "-FlashGroupCCompensation0301#"] {
             #expect(arguments.contains(rawTag))
         }
     }
@@ -426,6 +426,35 @@ struct NikonFlashFormatterTests {
         #expect(flash.master.manualPower == "1/32")
         #expect(flash.groups.first?.unit.unitCompensation == 1.0)
         #expect(NikonFlashFormatter().format(flash)?.altText == "MS: 1/32\nGA: TTL ±0, +1.0")
+    }
+
+    @Test
+    func decoderUsesCorrected0301CameraAndSpeedlightCompensation() throws {
+        let records: [[String: Any]] = [
+            ["SourceFile": "/tmp/z6iii-zero.NEF", "FileType": "NEF", "Model": "NIKON Z6_3",
+             "FlashSource": 1, "ExternalFlashFirmware": "5.01", "FlashCommanderMode": 0,
+             "FlashControlMode": 2, "FlashCameraCompensation0301": 0, "FlashExposureComp": -3,
+             "FlashCompensation": 0, "FlashSetting": "Front Curtain", "ExternalFlashFlags": 0],
+            ["SourceFile": "/tmp/z6iii-minus-one.NEF", "FileType": "NEF", "Model": "NIKON Z6_3",
+             "FlashSource": 1, "ExternalFlashFirmware": "5.01", "FlashCommanderMode": 0,
+             "FlashControlMode": 2, "FlashCameraCompensation0301": -1, "FlashCompensation": 0,
+             "FlashSetting": "Front Curtain", "ExternalFlashFlags": 0],
+            ["SourceFile": "/tmp/z8-minus-two.NEF", "FileType": "NEF", "Model": "NIKON Z 8",
+             "FlashSource": 1, "ExternalFlashFirmware": "5.01", "FlashCommanderMode": 0,
+             "FlashControlMode": 2, "FlashCameraCompensation0301": -2, "FlashCompensation": 0,
+             "FlashSetting": "Front Curtain", "ExternalFlashFlags": 0],
+            ["SourceFile": "/tmp/z50ii-speedlight-minus-two.NEF", "FileType": "NEF", "Model": "NIKON Z50_2",
+             "FlashSource": 1, "ExternalFlashFirmware": "5.01", "FlashCommanderMode": 0,
+             "FlashControlMode": 2, "FlashCameraCompensation0301": 0, "FlashCompensation": -2,
+             "FlashSetting": "Front Curtain", "ExternalFlashFlags": 0],
+        ]
+        let decoded = try ExifToolJSONDecoder().decode(JSONSerialization.data(withJSONObject: records))
+        let formatter = NikonFlashFormatter()
+
+        #expect(formatter.format(decoded[URL(fileURLWithPath: "/tmp/z6iii-zero.NEF")]?.flash.normalized)?.altText == "i-TTL: ±0, ±0")
+        #expect(formatter.format(decoded[URL(fileURLWithPath: "/tmp/z6iii-minus-one.NEF")]?.flash.normalized)?.altText == "i-TTL: -1.0, ±0")
+        #expect(formatter.format(decoded[URL(fileURLWithPath: "/tmp/z8-minus-two.NEF")]?.flash.normalized)?.altText == "i-TTL: -2.0, ±0")
+        #expect(formatter.format(decoded[URL(fileURLWithPath: "/tmp/z50ii-speedlight-minus-two.NEF")]?.flash.normalized)?.altText == "i-TTL: ±0, -2.0")
     }
 }
 
