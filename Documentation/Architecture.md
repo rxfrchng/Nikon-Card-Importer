@@ -1,10 +1,6 @@
 # Nikon Card Importer architecture
 
-The authoritative UML and sequence documents are:
-
-- `Documentation/NikonCardImporter-UML.md`
-- `Documentation/Nikon-Card-Import-Sequence.mmd`
-- `Documentation/Nikon-Card-Copy-Recovery-Sequence.mmd`
+This document is the public architectural reference for the project. The controlled live-validation sequence is documented in [LiveAcceptance.md](LiveAcceptance.md).
 
 This application stages originals for local browsing in Adobe Lightroom CC/Desktop. Any later Copy to Cloud action is outside the application and acceptance workflow; Lightroom Classic catalogs and plugins are also outside the architecture.
 

@@ -30,7 +30,7 @@ Milestone 5 adds release preflight, explicit production/test/preview composition
 - Writable Application Support storage for `ImportHistory.sqlite`.
 - Removable Volumes access when macOS requests it during an authorized production card scan.
 
-The generated Info.plist preserves bundle identifier `com.webbie.NikonCardImporter` and includes `NSRemovableVolumesUsageDescription`. The project does not hard-code an Apple Development team. Choose a stable local development team in Xcode if stable signing/TCC identity is required. Ad-hoc CLI builds can receive changing signatures and should not be treated as a stable privacy identity.
+The generated Info.plist uses bundle identifier `com.webbie.NikonCardImporter` and includes `NSRemovableVolumesUsageDescription`. Developers may replace the bundle identifier with their own unique reverse-DNS identifier before signing; doing so creates a different macOS privacy identity. The project does not hard-code an Apple Development team. Choose a stable local development team in Xcode if stable signing/TCC identity is required. Ad-hoc CLI builds can receive changing signatures and should not be treated as a stable privacy identity.
 
 ## Build and test
 
@@ -85,4 +85,8 @@ Follow [Documentation/LiveAcceptance.md](Documentation/LiveAcceptance.md). The s
 - `NikonCardImporterTests` — fixture and temporary-directory tests
 - `Documentation` — architecture and controlled acceptance guidance
 
-The authoritative design remains in `Documentation`.
+## License and trademarks
+
+The source code and original project documentation are available under the [MIT License](LICENSE).
+
+This is an independent, unofficial project and is not affiliated with or endorsed by Nikon Corporation or Adobe. Nikon, the Nikon logo, Adobe, and Lightroom are trademarks of their respective owners. The MIT License grants no trademark rights.
