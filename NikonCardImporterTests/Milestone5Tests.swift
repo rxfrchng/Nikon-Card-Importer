@@ -84,7 +84,7 @@ struct Milestone5Tests {
 
     @Test("Generated Info plist settings preserve identity and removable-volume purpose")
     func infoPlistMetadata() {
-        #expect(Bundle.main.bundleIdentifier == "com.webbie.NikonCardImporter")
+        #expect(Bundle.main.bundleIdentifier?.hasSuffix(".NikonCardImporter") == true)
         let purpose = Bundle.main.object(forInfoDictionaryKey: "NSRemovableVolumesUsageDescription") as? String
         #expect(purpose?.contains("Nikon camera cards") == true)
         #expect(purpose?.contains("ejects a card only after") == true)

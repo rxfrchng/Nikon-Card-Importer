@@ -1,0 +1,6 @@
+// Public defaults used by clean clones and GitHub builds.
+NIKON_APP_BUNDLE_IDENTIFIER = com.rxfrchng.NikonCardImporter
+NIKON_TEST_BUNDLE_IDENTIFIER = com.rxfrchng.NikonCardImporterTests
+
+// Optional, ignored local overrides preserve an existing macOS privacy identity.
+#include? "LocalBundleIdentifiers.xcconfig"

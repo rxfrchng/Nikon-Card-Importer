@@ -30,7 +30,18 @@ Milestone 5 adds release preflight, explicit production/test/preview composition
 - Writable Application Support storage for `ImportHistory.sqlite`.
 - Removable Volumes access when macOS requests it during an authorized production card scan.
 
-The generated Info.plist uses bundle identifier `com.webbie.NikonCardImporter` and includes `NSRemovableVolumesUsageDescription`. Developers may replace the bundle identifier with their own unique reverse-DNS identifier before signing; doing so creates a different macOS privacy identity. The project does not hard-code an Apple Development team. Choose a stable local development team in Xcode if stable signing/TCC identity is required. Ad-hoc CLI builds can receive changing signatures and should not be treated as a stable privacy identity.
+The generated Info.plist uses the tracked public default bundle identifier `com.rxfrchng.NikonCardImporter` and includes `NSRemovableVolumesUsageDescription`. The project does not hard-code an Apple Development team. Choose a stable local development team in Xcode if stable signing/TCC identity is required. Ad-hoc CLI builds can receive changing signatures and should not be treated as a stable privacy identity.
+
+### Local bundle identifier override
+
+Developers who need to preserve an existing macOS privacy identity can create the ignored file `Configuration/LocalBundleIdentifiers.xcconfig`:
+
+```xcconfig
+NIKON_APP_BUNDLE_IDENTIFIER = com.example.NikonCardImporter
+NIKON_TEST_BUNDLE_IDENTIFIER = com.example.NikonCardImporterTests
+```
+
+An ignored override can preserve an existing identifier on a developer's machine; clean clones and GitHub use the tracked `com.rxfrchng` defaults. Changing the identifier creates a different macOS privacy identity and can cause macOS to request permissions again.
 
 ## Build and test
 
